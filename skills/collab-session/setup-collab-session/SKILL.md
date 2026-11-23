@@ -35,10 +35,12 @@ disable-model-invocation: true
 
 ## 3. 执行
 
-- 常驻指引：写进项目里 Claude Code 与 Codex 都常驻加载的 Agent 指令文件。`@` 导入让 Claude Code 常驻加载，Codex 按前面的文字读取：
+- 常驻指引：写进项目里 Claude Code 与 Codex 都常驻加载的 Agent 指令文件。默认参考 (你可以根据项目或用户要求自行调整)：
 
   ```markdown
-  **任何任务开始前，先读 `.agents/skills/use-collab-session/SKILL.md` 并遵循**：要不要建 session、怎么命名与创建、内部放什么、怎么交付，仓库级与 session 级的术语表、issue、ADR，交接与接手、归档与恢复，都以它为准；它扩展本项目的协作约定，并覆盖其他 skills 的部分约定 @.agents/skills/use-collab-session/SKILL.md
+  **任何任务开始前，先读 [use-collab-session skill](.agents/skills/use-collab-session/SKILL.md) 理解如何协作，并遵循**：
+    - 要不要建 session、怎么命名与创建、内部放什么、怎么交付，仓库级与 session 级的术语表、issue、ADR，交接与接手、归档与恢复，都遵循 use-collab-session 的规范
+    - use-collab-session 是扩展本项目的协作约定，并覆盖其他 skills 的部分协作目录结构约定
   ```
 
 - skill 链接：两个 Agent 要读到同一份 skill。`.claude/skills` 不存在时，建指向 `../.agents/skills` 的目录软链；已是装着其他 skill 的真实目录时不替换，只确认 `use-collab-session`、`setup-collab-session` 各自的软链存在

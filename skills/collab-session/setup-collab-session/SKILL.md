@@ -30,6 +30,7 @@ disable-model-invocation: true
 - 项目的 Agent 指令文件只留指向 `use-collab-session` 的指引，不复述它的内容
 - 不留未定义的约定：项目在用、`use-collab-session` 又没有定义的约定，包括删掉冲突项或第三方适配文件后失去定义的，不提来源，独立写进 `AGENTS.md`
 - 按 `use-collab-session` 需要移动的目录与文件，逐个列出原路径与新路径；被 git 忽略的目录 (如日志、截图输出) 也算在内
+  - `docs/` 下的分类子目录 (如 `docs/tech-design/`、`docs/research/`) 只用于之后新写的文档，已有的 docs 文件留在原处，不列入移动
 
 完成标准：清单的每一项用户都确认过 (同意、修改或放弃)
 

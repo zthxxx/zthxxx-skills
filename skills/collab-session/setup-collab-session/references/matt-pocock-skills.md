@@ -9,6 +9,7 @@ Matt 系列的 skills 从常驻加载的 `## Agent skills` 块找到 `docs/agent
 | 本地 issue：一个 feature 一个 `.scratch/<feature>/`，spec 是其中的 `spec.md`，issue 是 `issues/<NN>-<slug>.md`，`Blocked by` 写编号 | 一件事一个 session：spec 在 `sessions/<name>/docs/spec.md`；issue 在所属 context 根的 `issues/YYMMDDHHmm-<名字>.md`，`Blocked by` 写文件名 |
 | 术语表：根目录 `CONTEXT.md`；多上下文时根目录 `CONTEXT-MAP.md` 指向各上下文的 `CONTEXT.md` | `GLOSSARY.md` 与 `GLOSSARY-MAP.md`；`CONTEXT.md` 是 session 主记录 |
 | ADR：`docs/adr/NNNN-<名>.md`；多上下文时还有 `src/<context>/docs/adr/` | context 根的 `adr/YYMMDDHHmm-<名>.md` |
+| wayfinder 的 research 结论：放在一次性的 `research/<name>` 分支，ticket 留指针 | 写进 session 的 `docs/research/<名字>.md`，ticket 引用该文件 |
 
 issue 的 `Status:` 取值 (`triage-labels.md`) 不由 `use-collab-session` 定义，不覆盖
 

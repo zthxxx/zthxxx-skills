@@ -866,10 +866,10 @@ describe('createSession', () => {
   test('默认走生产模板: frontmatter 会话 id + {{SessionTitle}} 替换生效，无残留 {{}} 变量', () => {
     const env = makeEnv()
     const cases: Array<[Record<string, string | undefined>, string]> = [
-      [{}, 'claude-code-session-id: null\ncodex-session-id: null'],
+      [{}, 'claude-code-session-id: null\ncodex-session-id: null\nantigravity-session-id: null'],
       [
-        { CLAUDE_CODE_SESSION_ID: 'c-1', CODEX_THREAD_ID: 'x-1' },
-        'claude-code-session-id: c-1\ncodex-session-id: x-1',
+        { CLAUDE_CODE_SESSION_ID: 'c-1', CODEX_THREAD_ID: 'x-1', ANTIGRAVITY_CONVERSATION_ID: 'a-1' },
+        'claude-code-session-id: c-1\ncodex-session-id: x-1\nantigravity-session-id: a-1',
       ],
     ]
     for (const [ids, frontmatter] of cases) {
@@ -889,7 +889,7 @@ describe('createSession', () => {
 
 /** 带 id 占位符的种子模板(含带空格写法) */
 const ID_TEMPLATE
-  = '---\nclaude-code-session-id: {{ClaudeCodeSessionId}}\ncodex-session-id: {{ CodexSessionId }}\n---\n\n# {{SessionTitle}}\n'
+  = '---\nclaude-code-session-id: {{ClaudeCodeSessionId}}\ncodex-session-id: {{ CodexSessionId }}\nantigravity-session-id: {{AntigravitySessionId}}\n---\n\n# {{SessionTitle}}\n'
 
 /** 随机会话 id：uuid 风格的十六进制段，长度 8~36 */
 function randomId(rand: Rand): string {
@@ -913,19 +913,23 @@ function firstNonBlank(...values: Array<string | undefined>): string {
 }
 
 describe('readSessionIds', () => {
-  test('property: 三个变量任意三态组合 → 取第一个非空值(trim 后)，否则 null；镜像变量不泄漏', () => {
+  test('property: 四个变量任意三态组合 → 取第一个非空值(trim 后)，否则 null；镜像与非会话变量不泄漏', () => {
     const rand = mulberry32(20260909)
     for (let i = 0; i < 300; i++) {
       const shellEnv = {
         CLAUDE_CODE_SESSION_ID: randomEnvValue(rand),
         CODEX_THREAD_ID: randomEnvValue(rand),
         CODEX_SESSION_ID: randomEnvValue(rand),
+        ANTIGRAVITY_CONVERSATION_ID: randomEnvValue(rand),
         // Claude Code 的 codex 插件注入的 Claude 会话 id 镜像，绝不能被当成 Codex 的 id
         CODEX_COMPANION_SESSION_ID: randomId(rand),
+        // Antigravity 的 trajectory id，不是 conversation id，绝不能被当成 Antigravity 的会话 id
+        ANTIGRAVITY_TRAJECTORY_ID: randomId(rand),
       }
       const expected = {
         ClaudeCodeSessionId: firstNonBlank(shellEnv.CLAUDE_CODE_SESSION_ID),
         CodexSessionId: firstNonBlank(shellEnv.CODEX_THREAD_ID, shellEnv.CODEX_SESSION_ID),
+        AntigravitySessionId: firstNonBlank(shellEnv.ANTIGRAVITY_CONVERSATION_ID),
       }
       expect(readSessionIds(shellEnv)).toEqual(expected)
 
@@ -934,16 +938,17 @@ describe('readSessionIds', () => {
       const name = randomName(rand)
       const { dir } = createSession(name, { sessionsDir: env.sessionsDir, templateDir, env: shellEnv })
       expect(fs.readFileSync(path.join(dir, 'CONTEXT.md'), 'utf8')).toBe(
-        `---\nclaude-code-session-id: ${expected.ClaudeCodeSessionId}\ncodex-session-id: ${expected.CodexSessionId}\n---\n\n# ${name}\n`,
+        `---\nclaude-code-session-id: ${expected.ClaudeCodeSessionId}\ncodex-session-id: ${expected.CodexSessionId}\nantigravity-session-id: ${expected.AntigravitySessionId}\n---\n\n# ${name}\n`,
       )
     }
   })
 
   test('默认读 process.env：本进程里有什么就取什么', () => {
-    const { CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID, CODEX_SESSION_ID } = process.env
+    const { CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID, CODEX_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID } = process.env
     expect(readSessionIds()).toEqual({
       ClaudeCodeSessionId: firstNonBlank(CLAUDE_CODE_SESSION_ID),
       CodexSessionId: firstNonBlank(CODEX_THREAD_ID, CODEX_SESSION_ID),
+      AntigravitySessionId: firstNonBlank(ANTIGRAVITY_CONVERSATION_ID),
     })
   })
 })
@@ -1039,10 +1044,15 @@ describe('takeoverSession', () => {
     const rand = mulberry32(1105)
     for (let i = 0; i < 40; i++) {
       const env = makeEnv()
-      const agents = Array.from({ length: randomInt(rand, 1, 5) }).fill({
-        CLAUDE_CODE_SESSION_ID: rand() < 0.6 ? randomUuid(rand) : undefined,
-        CODEX_THREAD_ID: rand() < 0.4 ? randomUuid(rand) : undefined,
-      })
+      const count = randomInt(rand, 1, 5)
+      const agents: Array<Record<string, string | undefined>> = []
+      for (let j = 0; j < count; j++) {
+        agents.push({
+          CLAUDE_CODE_SESSION_ID: rand() < 0.5 ? randomUuid(rand) : undefined,
+          CODEX_THREAD_ID: rand() < 0.4 ? randomUuid(rand) : undefined,
+          ANTIGRAVITY_CONVERSATION_ID: rand() < 0.4 ? randomUuid(rand) : undefined,
+        })
+      }
       const name = randomName(rand)
       createSession(name, { sessionsDir: env.sessionsDir, env: agents[0] })
       const file = path.join(env.sessionsDir, name, 'CONTEXT.md')
@@ -1050,7 +1060,7 @@ describe('takeoverSession', () => {
 
       const sequence = [...agents, ...agents.map(() => pick(rand, agents))]
       for (const agent of sequence) {
-        if (!agent.CLAUDE_CODE_SESSION_ID && !agent.CODEX_THREAD_ID) {
+        if (!agent.CLAUDE_CODE_SESSION_ID && !agent.CODEX_THREAD_ID && !agent.ANTIGRAVITY_CONVERSATION_ID) {
           expect(() => takeoverSession(name, { sessionsDir: env.sessionsDir, env: agent })).toThrow(
             '取不到任何 Agent 会话 id',
           )
@@ -1064,6 +1074,7 @@ describe('takeoverSession', () => {
       const firstSeen = (values: Array<string | undefined>) => [...new Set(values.filter((v): v is string => !!v))]
       expect(asIds(data![PROD_KEYS.ClaudeCodeSessionId])).toEqual(firstSeen(sequence.map(a => a.CLAUDE_CODE_SESSION_ID)))
       expect(asIds(data![PROD_KEYS.CodexSessionId])).toEqual(firstSeen(sequence.map(a => a.CODEX_THREAD_ID)))
+      expect(asIds(data![PROD_KEYS.AntigravitySessionId])).toEqual(firstSeen(sequence.map(a => a.ANTIGRAVITY_CONVERSATION_ID)))
     }
   })
 
@@ -1076,7 +1087,7 @@ describe('takeoverSession', () => {
     })
     expect(added).toEqual([{ key: PROD_KEYS.ClaudeCodeSessionId, id: 'c-1' }])
     expect(fs.readFileSync(path.join(env.sessionsDir, '旧格式', 'CONTEXT.md'), 'utf8')).toBe(
-      `---\n${PROD_KEYS.ClaudeCodeSessionId}: c-1\n${PROD_KEYS.CodexSessionId}: null\n---\n\n# 旧格式\n\n正文\n`,
+      `---\n${PROD_KEYS.ClaudeCodeSessionId}: c-1\n${PROD_KEYS.CodexSessionId}: null\n${PROD_KEYS.AntigravitySessionId}: null\n---\n\n# 旧格式\n\n正文\n`,
     )
   })
 
@@ -1098,10 +1109,14 @@ describe('takeoverSession', () => {
     expect(PROD_KEYS).toEqual({
       ClaudeCodeSessionId: 'claude-code-session-id',
       CodexSessionId: 'codex-session-id',
+      AntigravitySessionId: 'antigravity-session-id',
     })
     expect(() => sessionIdKeys('---\nclaude-code-session-id: {{ClaudeCodeSessionId}}\n---\n')).toThrow(
       '缺少 {{CodexSessionId}}',
     )
+    expect(() =>
+      sessionIdKeys('---\nclaude-code-session-id: {{ClaudeCodeSessionId}}\ncodex-session-id: {{CodexSessionId}}\n---\n'),
+    ).toThrow('缺少 {{AntigravitySessionId}}')
   })
 })
 

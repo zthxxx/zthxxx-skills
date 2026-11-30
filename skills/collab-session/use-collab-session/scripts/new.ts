@@ -6,7 +6,7 @@
  * - User 与 Agent 按 ../SKILL.md 的创建规则调用本脚本，统一从模板初始化主记录 CONTEXT.md；
  *   其他协作文件(GLOSSARY.md、docs/spec.md、issues/、adr/ 等)在需要时按需创建
  * - CONTEXT.md 顶部的 frontmatter 记录创建时所在的 Agent 会话 id(之后接手的 Agent 由 takeover.ts 追加)，
- *   供用户之后手动 `claude --resume <id>` / `codex resume <id>` 接回原对话(语义见 ../SKILL.md)
+ *   供用户之后手动 `claude --resume <id>` / `codex resume <id>` / `agy --resume <id>` 接回原对话(语义见 ../SKILL.md)
  *
  * 定义 / 行为：
  * - 输入 session title(即目录名，命名约定见 ../SKILL.md#命名与创建)；
@@ -17,8 +17,8 @@
  *   复制时做简易变量替换：模板中的 `{{变量名}}` 占位符(允许花括号内空格)替换为实际值；
  *   模板出现未知变量则报错，保证模板与脚本同步演进。现有变量：
  *   - SessionTitle = session 目录名
- *   - ClaudeCodeSessionId / CodexSessionId = 运行本脚本的 shell 里各 CLI 注入的会话 id 环境变量(见 sessionIdEnvVars)；
- *     只有在 Claude Code / Codex 会话的 shell 里跑(Agent 的 shell 工具，或用户在会话里用 `!` 前缀)才有值，
+ *   - ClaudeCodeSessionId / CodexSessionId / AntigravitySessionId = 运行本脚本的 shell 里各 CLI 注入的会话 id 环境变量(见 sessionIdEnvVars)；
+ *     只有在 Claude Code / Codex / Antigravity 会话的 shell 里跑(Agent 的 shell 工具，或用户在会话里用 `!` 前缀)才有值，
  *     普通终端里取不到，一律写成 `null`
  * - title 不能以 `.` 开头(归档、恢复脚本列 session 时会跳过 `.` 开头的目录)；
  *   目标 sessions/<title>/ 已存在 → 报错退出(并行撞名按 ../SKILL.md#命名与创建 自行加 -2 -3 后缀)
@@ -53,11 +53,14 @@ export const sessionSubDirs = [
  * 各 Agent CLI 注入到 shell 子进程的会话 id 环境变量，按顺序取第一个非空值：
  * - Claude Code 2.1.266: `CLAUDE_CODE_SESSION_ID`，即 `claude --resume <id>` 用的 id
  * - codex-cli 0.153.4: `CODEX_THREAD_ID` 与旧名 `CODEX_SESSION_ID` 同值，即 `codex resume <id>` 用的 id
+ * - Antigravity CLI (agy) 1.5.20: `ANTIGRAVITY_CONVERSATION_ID`，即 `agy --resume <id>` 用的 id；
+ *   注意不要用 `ANTIGRAVITY_TRAJECTORY_ID`，它不是 conversation id
  * 注意 Claude Code 的 codex 插件会另外注入 `CODEX_COMPANION_SESSION_ID`，它是 Claude 会话 id 的镜像、不是 Codex 的，不能用
  */
 export const sessionIdEnvVars = {
   ClaudeCodeSessionId: ['CLAUDE_CODE_SESSION_ID'],
   CodexSessionId: ['CODEX_THREAD_ID', 'CODEX_SESSION_ID'],
+  AntigravitySessionId: ['ANTIGRAVITY_CONVERSATION_ID'],
 } as const
 
 export type SessionIdVar = keyof typeof sessionIdEnvVars
@@ -127,11 +130,12 @@ const HELP = `新建 session: 建立 sessions/<title>/ 的标准目录骨架 + �
 行为：
   - 建立空目录: artifacts/minutes/ docs/tech-design/ docs/research/ assets/ scripts/ .logs/.playwright-cli/
   - CONTEXT.md 从 use-collab-session 的 scripts/template/CONTEXT.md 复制，并替换模板中的 {{}} 变量:
-      SessionTitle        = <title>
-      ClaudeCodeSessionId = $CLAUDE_CODE_SESSION_ID(Claude Code 会话的 shell 里才有)
-      CodexSessionId      = $CODEX_THREAD_ID(Codex 会话的 shell 里才有；兜底 $CODEX_SESSION_ID)
-    两个 id 写进 CONTEXT.md 顶部 frontmatter，取不到写 null；
-    之后可用 claude --resume <id> / codex resume <id> 接回创建它的会话
+      SessionTitle         = <title>
+      ClaudeCodeSessionId  = $CLAUDE_CODE_SESSION_ID(Claude Code 会话的 shell 里才有)
+      CodexSessionId       = $CODEX_THREAD_ID(Codex 会话的 shell 里才有；兜底 $CODEX_SESSION_ID)
+      AntigravitySessionId = $ANTIGRAVITY_CONVERSATION_ID(Antigravity 会话的 shell 里才有)
+    会话 id 写进 CONTEXT.md 顶部 frontmatter，取不到写 null；
+    之后可用 claude --resume <id> / codex resume <id> / agy --resume <id> 接回创建它的会话
   - 目标已存在则报错；只建目录写文件，不碰 git
   - User 与 Agent 均通过本脚本创建 session，按需拆文件的规则见 use-collab-session 的 SKILL.md`
 

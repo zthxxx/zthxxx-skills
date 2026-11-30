@@ -12,7 +12,7 @@
  * - 对每个取到 id 的字段：id 已在其中 → 不动；原值为 null 或空 → 写成单值；
  *   原为单值 → 改写成 YAML 列表并追加；原为列表 → 在末尾追加
  * - 取不到 id 的字段保持原样；字段缺失时补上；CONTEXT.md 没有 frontmatter 时在开头补上会话 id 字段
- * - 当前 shell 里一个会话 id 都取不到 → 报错(只有在 Claude Code / Codex 会话的 shell 里运行才有值)
+ * - 当前 shell 里一个会话 id 都取不到 → 报错(只有在 Claude Code / Codex / Antigravity 会话的 shell 里运行才有值)
  * - 只改 frontmatter 中的会话 id 字段，其余内容原样保留；可重复运行；不碰 git
  *
  * 用法(--help / 无参数时显示)：
@@ -139,7 +139,7 @@ export function takeoverSession(name: string, options: TakeoverOptions = {}): { 
   }
   const ids = readSessionIds(options.env)
   if (Object.values(ids).every(id => id === NULL_SESSION_ID)) {
-    throw new Error('当前 shell 里取不到任何 Agent 会话 id：需在 Claude Code / Codex 会话的 shell 里运行')
+    throw new Error('当前 shell 里取不到任何 Agent 会话 id：需在 Claude Code / Codex / Antigravity 会话的 shell 里运行')
   }
   const keys = sessionIdKeys(fs.readFileSync(options.templatePath ?? defaultTemplatePath, 'utf8'))
   const { text, added } = addSessionIds(fs.readFileSync(file, 'utf8'), ids, keys)
@@ -154,8 +154,8 @@ const HELP = `接手登记: 把当前 Agent 会话 id 追加进 sessions/<name>/
   bun .agents/skills/use-collab-session/scripts/takeover.ts <session-name>    接受 sessions/<name>/ 路径写法
 
 行为：
-  - 会话 id 取自环境变量 $CLAUDE_CODE_SESSION_ID、$CODEX_THREAD_ID(兜底 $CODEX_SESSION_ID)，
-    只有在 Claude Code / Codex 会话的 shell 里才有值；一个都取不到则报错
+  - 会话 id 取自环境变量 $CLAUDE_CODE_SESSION_ID、$CODEX_THREAD_ID(兜底 $CODEX_SESSION_ID)、$ANTIGRAVITY_CONVERSATION_ID，
+    只有在 Claude Code / Codex / Antigravity 会话的 shell 里才有值；一个都取不到则报错
   - id 已在 frontmatter 中则不动；原为 null 写成单值，原有值则改成列表追加
   - 只改 frontmatter 的会话 id 字段，可重复运行；不碰 git`
 

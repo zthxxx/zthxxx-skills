@@ -1,7 +1,5 @@
 ---
-claude-code-session-id: {{ClaudeCodeSessionId}}
-codex-session-id: {{CodexSessionId}}
-antigravity-session-id: {{AntigravitySessionId}}
+takeover-list: {{TakeoverList}}
 ---
 
 # {{SessionTitle}}

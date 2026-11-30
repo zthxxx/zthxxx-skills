@@ -10,6 +10,7 @@
  */
 
 import type { PickerKey, SessionChoice } from '../../../skills/collab-session/use-collab-session/scripts/prompt'
+import type { KnownAgentName, TakeoverEntry } from '../../../skills/collab-session/use-collab-session/scripts/takeover'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -25,7 +26,7 @@ import {
   stageMoves,
 } from '../../../skills/collab-session/use-collab-session/scripts/archive'
 import { formatTimestamp, latestMtimeMs, listSessionDirs } from '../../../skills/collab-session/use-collab-session/scripts/lib'
-import { createSession, readSessionIds, sessionSubDirs } from '../../../skills/collab-session/use-collab-session/scripts/new'
+import { createSession, sessionSubDirs } from '../../../skills/collab-session/use-collab-session/scripts/new'
 import {
   createPickerState,
   decodeKeys,
@@ -36,7 +37,14 @@ import {
   visibleRange,
 } from '../../../skills/collab-session/use-collab-session/scripts/prompt'
 import { resumeIssues, resumeSession, resumeSessions } from '../../../skills/collab-session/use-collab-session/scripts/resume'
-import { addSessionIds, sessionIdKeys, takeoverSession } from '../../../skills/collab-session/use-collab-session/scripts/takeover'
+import {
+  applyTakeoverEntries,
+  legacySessionIdFields,
+  readTakeoverEntries,
+  renderTakeoverListLines,
+  TAKEOVER_LIST_KEY,
+  takeoverSession,
+} from '../../../skills/collab-session/use-collab-session/scripts/takeover'
 
 // ---- 隔离的临时环境 ----
 
@@ -863,13 +871,25 @@ describe('createSession', () => {
     expect(fs.existsSync(path.join(env.sessionsDir, 'foo'))).toBe(false)
   })
 
-  test('默认走生产模板: frontmatter 会话 id + {{SessionTitle}} 替换生效，无残留 {{}} 变量', () => {
+  test('默认走生产模板: 无环境变量写空数组，有环境变量直接写多行 YAML 列表且无尾随空格与残留 {{}}', () => {
     const env = makeEnv()
     const cases: Array<[Record<string, string | undefined>, string]> = [
-      [{}, 'claude-code-session-id: null\ncodex-session-id: null\nantigravity-session-id: null'],
+      [{}, 'takeover-list: []'],
+      [
+        { CLAUDE_CODE_SESSION_ID: 'c-1' },
+        'takeover-list:\n  - agent: ClaudeCode\n    session-id: c-1',
+      ],
       [
         { CLAUDE_CODE_SESSION_ID: 'c-1', CODEX_THREAD_ID: 'x-1', ANTIGRAVITY_CONVERSATION_ID: 'a-1' },
-        'claude-code-session-id: c-1\ncodex-session-id: x-1\nantigravity-session-id: a-1',
+        [
+          'takeover-list:',
+          '  - agent: ClaudeCode',
+          '    session-id: c-1',
+          '  - agent: Codex',
+          '    session-id: x-1',
+          '  - agent: Antigravity',
+          '    session-id: a-1',
+        ].join('\n'),
       ],
     ]
     for (const [ids, frontmatter] of cases) {
@@ -881,15 +901,20 @@ describe('createSession', () => {
       expect(context.startsWith(`---\n${frontmatter}\n---\n\n# ${path.basename(dir)}\n`)).toBe(true)
       expect(context).toContain('## 原始需求 Requirement')
       expect(context).not.toContain('{{')
+      // frontmatter 内不允许行尾多余空格
+      const fmBlock = context.match(/^---\n((?:.*\n)*?)---/)![1]!
+      for (const line of fmBlock.split('\n').slice(0, -1)) {
+        expect(line).toBe(line.trimEnd())
+      }
     }
   })
 })
 
-// ---- 会话 id 环境变量 → frontmatter ----
+// ---- 会话 id 环境变量 → takeover-list frontmatter ----
 
-/** 带 id 占位符的种子模板(含带空格写法) */
-const ID_TEMPLATE
-  = '---\nclaude-code-session-id: {{ClaudeCodeSessionId}}\ncodex-session-id: {{ CodexSessionId }}\nantigravity-session-id: {{AntigravitySessionId}}\n---\n\n# {{SessionTitle}}\n'
+/** 带 TakeoverList 占位符的种子模板(含带空格写法) */
+const TAKEOVER_TEMPLATE
+  = '---\ntakeover-list: {{ TakeoverList }}\n---\n\n# {{SessionTitle}}\n'
 
 /** 随机会话 id：uuid 风格的十六进制段，长度 8~36 */
 function randomId(rand: Rand): string {
@@ -908,12 +933,38 @@ function randomEnvValue(rand: Rand): string | undefined {
   ])()
 }
 
-function firstNonBlank(...values: Array<string | undefined>): string {
-  return values.map(value => value?.trim()).find(value => value) ?? 'null'
+function firstNonBlank(...values: Array<string | undefined>): string | undefined {
+  return values.map(value => value?.trim()).find(value => value)
 }
 
-describe('readSessionIds', () => {
-  test('property: 四个变量任意三态组合 → 取第一个非空值(trim 后)，否则 null；镜像与非会话变量不泄漏', () => {
+function expectedTakeoverEntries(shellEnv: Record<string, string | undefined>): TakeoverEntry[] {
+  const entries: TakeoverEntry[] = []
+  const claude = firstNonBlank(shellEnv.CLAUDE_CODE_SESSION_ID)
+  if (claude)
+    entries.push({ 'agent': 'ClaudeCode', 'session-id': claude })
+  const codex = firstNonBlank(shellEnv.CODEX_THREAD_ID, shellEnv.CODEX_SESSION_ID)
+  if (codex)
+    entries.push({ 'agent': 'Codex', 'session-id': codex })
+  const antigravity = firstNonBlank(shellEnv.ANTIGRAVITY_CONVERSATION_ID)
+  if (antigravity)
+    entries.push({ 'agent': 'Antigravity', 'session-id': antigravity })
+  return entries
+}
+
+/** 解析文本开头的 frontmatter(独立的 YAML 解析器作为 oracle)与其后的正文 */
+function splitFrontmatter(text: string): { data: Record<string, unknown> | null, raw: string | null, body: string } {
+  const match = text.match(/^---\n((?:.*\n)*?)---(?:\n|$)/)
+  if (!match)
+    return { data: null, raw: null, body: text }
+  return {
+    data: (Bun.YAML.parse(match[1]!) ?? {}) as Record<string, unknown>,
+    raw: match[1]!,
+    body: text.slice(match[0].length),
+  }
+}
+
+describe('readTakeoverEntries', () => {
+  test('property: 四个变量任意三态组合 → 按固定顺序输出非空条目(trim 后)；镜像与非会话变量不泄漏', () => {
     const rand = mulberry32(20260909)
     for (let i = 0; i < 300; i++) {
       const shellEnv = {
@@ -926,49 +977,49 @@ describe('readSessionIds', () => {
         // Antigravity 的 trajectory id，不是 conversation id，绝不能被当成 Antigravity 的会话 id
         ANTIGRAVITY_TRAJECTORY_ID: randomId(rand),
       }
-      const expected = {
-        ClaudeCodeSessionId: firstNonBlank(shellEnv.CLAUDE_CODE_SESSION_ID),
-        CodexSessionId: firstNonBlank(shellEnv.CODEX_THREAD_ID, shellEnv.CODEX_SESSION_ID),
-        AntigravitySessionId: firstNonBlank(shellEnv.ANTIGRAVITY_CONVERSATION_ID),
-      }
-      expect(readSessionIds(shellEnv)).toEqual(expected)
+      const expected = expectedTakeoverEntries(shellEnv)
+      expect(readTakeoverEntries(shellEnv)).toEqual(expected)
 
       const env = makeEnv()
-      const templateDir = seedTemplate(env, ID_TEMPLATE)
+      const templateDir = seedTemplate(env, TAKEOVER_TEMPLATE)
       const name = randomName(rand)
       const { dir } = createSession(name, { sessionsDir: env.sessionsDir, templateDir, env: shellEnv })
-      expect(fs.readFileSync(path.join(dir, 'CONTEXT.md'), 'utf8')).toBe(
-        `---\nclaude-code-session-id: ${expected.ClaudeCodeSessionId}\ncodex-session-id: ${expected.CodexSessionId}\nantigravity-session-id: ${expected.AntigravitySessionId}\n---\n\n# ${name}\n`,
+      const rendered = fs.readFileSync(path.join(dir, 'CONTEXT.md'), 'utf8')
+      expect(rendered).toBe(
+        `---\n${renderTakeoverListLines(expected).join('\n')}\n---\n\n# ${name}\n`,
       )
+      const parsed = splitFrontmatter(rendered)
+      expect(parsed.data![TAKEOVER_LIST_KEY]).toEqual(expected)
     }
   })
 
   test('默认读 process.env：本进程里有什么就取什么', () => {
-    const { CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID, CODEX_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID } = process.env
-    expect(readSessionIds()).toEqual({
-      ClaudeCodeSessionId: firstNonBlank(CLAUDE_CODE_SESSION_ID),
-      CodexSessionId: firstNonBlank(CODEX_THREAD_ID, CODEX_SESSION_ID),
-      AntigravitySessionId: firstNonBlank(ANTIGRAVITY_CONVERSATION_ID),
-    })
+    expect(readTakeoverEntries()).toEqual(expectedTakeoverEntries(process.env))
   })
 })
 
-// ---- 接手登记: 会话 id 追加进 CONTEXT.md frontmatter ----
+// ---- 接手登记: takeover-list 渲染、追加与旧字段兼容迁移 ----
 
-const PROD_TEMPLATE = fs.readFileSync(path.join(import.meta.dir, '../../../skills/collab-session/use-collab-session/scripts/template/CONTEXT.md'), 'utf8')
-const PROD_KEYS = sessionIdKeys(PROD_TEMPLATE)
-const ID_VARS = Object.keys(PROD_KEYS) as Array<keyof typeof PROD_KEYS>
+const KNOWN_AGENTS: readonly KnownAgentName[] = ['ClaudeCode', 'Codex', 'Antigravity']
+const LEGACY_KEYS = Object.keys(legacySessionIdFields)
 
 /** uuid 形状的随机会话 id：带连字符，YAML 一定解析成字符串 */
 function randomUuid(rand: Rand): string {
   return [8, 4, 4, 4, 12]
-    .map(length => Array.from({ length }).fill(pick(rand, [...'0123456789abcdef'])).join(''))
+    .map((length) => {
+      let segment = ''
+      for (let k = 0; k < length; k++) segment += pick(rand, [...'0123456789abcdef'])
+      return segment
+    })
     .join('-')
 }
 
-/** 一个字段的随机初始写法：缺失 / null / 单值 / 块列表 / 行内列表；值从 pool 取，可能已含当前 id */
-function randomFieldLines(rand: Rand, key: string, pool: readonly string[]): string[] {
-  const values = [...new Set(Array.from({ length: randomInt(rand, 0, 3) }).fill(pick(rand, pool)))]
+/** 随机旧字段写法：缺失 / null / ~ / 空 / 单值 / 块列表 / 行内列表 */
+function randomLegacyFieldLines(rand: Rand, key: string, pool: readonly string[]): string[] {
+  const count = randomInt(rand, 0, 3)
+  const picked: string[] = []
+  for (let j = 0; j < count; j++) picked.push(pick(rand, pool))
+  const values = [...new Set(picked)]
   if (values.length === 0)
     return pick(rand, [[], [`${key}: null`], [`${key}: ~`], [`${key}:`]])
   if (values.length === 1 && rand() < 0.5)
@@ -979,68 +1030,166 @@ function randomFieldLines(rand: Rand, key: string, pool: readonly string[]): str
     : [`${key}: [${values.join(', ')}]`]
 }
 
-/** YAML 取值归一成 id 列表：缺失 / null → []，单值 → [值]，列表 → 各项 */
-function asIds(value: unknown): string[] {
+/** 随机已有 takeover-list 写法：缺失 / 空数组 / 多行块列表 / 单行 flow 列表 */
+function randomTakeoverFieldLines(rand: Rand, pool: readonly string[]): string[] {
+  const roll = rand()
+  if (roll < 0.25)
+    return []
+  if (roll < 0.45)
+    return [`${TAKEOVER_LIST_KEY}: []`]
+  const count = randomInt(rand, 1, 3)
+  const entries: TakeoverEntry[] = []
+  for (let j = 0; j < count; j++) {
+    entries.push({
+      'agent': pick(rand, [...KNOWN_AGENTS, 'CustomAgent']),
+      'session-id': pick(rand, pool),
+    })
+  }
+  if (rand() < 0.75) {
+    return renderTakeoverListLines(entries)
+  }
+  return [
+    `${TAKEOVER_LIST_KEY}: [${entries.map(e => `{ agent: ${e.agent}, session-id: ${e['session-id']} }`).join(', ')}]`,
+  ]
+}
+
+function uniqueEntries(entries: readonly TakeoverEntry[]): TakeoverEntry[] {
+  const out: TakeoverEntry[] = []
+  const seen = new Set<string>()
+  for (const entry of entries) {
+    const k = `${entry.agent}\0${entry['session-id']}`
+    if (!seen.has(k)) {
+      seen.add(k)
+      out.push(entry)
+    }
+  }
+  return out
+}
+
+function asLegacyIds(value: unknown): string[] {
   return value == null ? [] : Array.isArray(value) ? value.map(String) : [String(value)]
 }
 
-/** 解析文本开头的 frontmatter(独立的 YAML 解析器作为 oracle)与其后的正文 */
-function splitFrontmatter(text: string): { data: Record<string, unknown> | null, body: string } {
-  const match = text.match(/^---\n((?:.*\n)*?)---(?:\n|$)/)
-  if (!match)
-    return { data: null, body: text }
-  return { data: (Bun.YAML.parse(match[1]!) ?? {}) as Record<string, unknown>, body: text.slice(match[0].length) }
-}
+describe('renderTakeoverListLines', () => {
+  test('property: 任意特殊字符串(含纯数字、null、引号、冒号等)渲染后经 Bun.YAML.parse 往返恒等，且格式符合规范', () => {
+    const rand = mulberry32(20261201)
+    const trickyValues = [
+      'null',
+      '~',
+      'true',
+      'false',
+      '12345',
+      '0xdeadbeef',
+      'a: b',
+      'a # comment',
+      '-starts-dash',
+      'has \'quote\'',
+      'has "double-quote"',
+      'dd99089a-f3a4-4a3d-926e-667106057413',
+      'ClaudeCode',
+      'Codex',
+      'Antigravity',
+    ]
+    expect(renderTakeoverListLines([])).toEqual(['takeover-list: []'])
+    for (let i = 0; i < 100; i++) {
+      const count = randomInt(rand, 1, 5)
+      const entries: TakeoverEntry[] = []
+      for (let j = 0; j < count; j++) {
+        entries.push({
+          'agent': pick(rand, trickyValues),
+          'session-id': pick(rand, trickyValues),
+        })
+      }
+      const lines = renderTakeoverListLines(entries)
+      expect(lines[0]).toBe('takeover-list:')
+      expect(lines.length).toBe(1 + entries.length * 2)
+      const parsed = Bun.YAML.parse(lines.join('\n')) as Record<string, unknown>
+      expect(parsed[TAKEOVER_LIST_KEY]).toEqual(entries)
+    }
+  })
+})
 
-describe('addSessionIds', () => {
-  test('property: 当前 id 不在则追加到末尾、在则不动；其他字段与正文原样；结果可重复运行', () => {
+describe('applyTakeoverEntries', () => {
+  test('property: 追加去重 + 自动迁移并移除旧字段 + 保持多行 YAML 格式 + 其他字段与正文不变 + 幂等', () => {
     const rand = mulberry32(20261105)
     for (let i = 0; i < 400; i++) {
-      const pool = Array.from({ length: 3 }).fill(randomUuid(rand))
-      const ids = Object.fromEntries(
-        ID_VARS.map(name => [name, rand() < 0.7 ? pick(rand, pool) : 'null']),
-      ) as Record<(typeof ID_VARS)[number], string>
+      const pool = [randomUuid(rand), randomUuid(rand), randomUuid(rand)]
+      const incomingCount = randomInt(rand, 0, 3)
+      const incoming: TakeoverEntry[] = []
+      for (let j = 0; j < incomingCount; j++) {
+        incoming.push({ 'agent': pick(rand, KNOWN_AGENTS), 'session-id': pick(rand, pool) })
+      }
       const extra = `extra-key: ${randomName(rand)}`
-      const body = `\n# ${randomName(rand)}\n\n---\n${PROD_KEYS.ClaudeCodeSessionId}: 不该被改\n`
-      const hasFrontmatter = rand() < 0.85
-      const fieldLines = ID_VARS.flatMap(name => randomFieldLines(rand, PROD_KEYS[name], pool))
-      const context = hasFrontmatter ? `---\n${[extra, ...fieldLines].join('\n')}\n---\n${body}` : body
+      const body = `\n# ${randomName(rand)}\n\n---\nclaude-code-session-id: 不该被改\ntakeover-list: 不该被改\n`
+      const hasFrontmatter = rand() < 0.88
+      const legacyLines = LEGACY_KEYS.flatMap(key => randomLegacyFieldLines(rand, key, pool))
+      const takeoverLines = randomTakeoverFieldLines(rand, pool)
+      const context = hasFrontmatter
+        ? `---\n${[extra, ...legacyLines, ...takeoverLines].join('\n')}\n---\n${body}`
+        : body
       const before = splitFrontmatter(context).data ?? {}
 
-      const { text, added } = addSessionIds(context, ids, PROD_KEYS)
+      const { text, added, migrated } = applyTakeoverEntries(context, incoming)
       const after = splitFrontmatter(text)
+
+      // 计算期望值：先按旧字段出现顺序提取，再接已有 takeover-list，最后追加 incoming
+      const hadLegacy = hasFrontmatter && LEGACY_KEYS.some(key => Object.hasOwn(before, key))
+      expect(migrated).toBe(hadLegacy)
+
+      const fromLegacy: TakeoverEntry[] = []
+      if (hasFrontmatter) {
+        for (const key of Object.keys(before)) {
+          const agent = legacySessionIdFields[key]
+          if (!agent)
+            continue
+          for (const id of asLegacyIds(before[key])) {
+            fromLegacy.push({ agent, 'session-id': id })
+          }
+        }
+      }
+      const fromExisting = Array.isArray(before[TAKEOVER_LIST_KEY])
+        ? (before[TAKEOVER_LIST_KEY] as TakeoverEntry[])
+        : []
+      const beforeMerged = uniqueEntries([...fromLegacy, ...fromExisting])
+      const afterExpected = uniqueEntries([...beforeMerged, ...incoming])
+      const beforeKeys = new Set(beforeMerged.map(e => `${e.agent}\0${e['session-id']}`))
+      const expectedAdded = uniqueEntries(incoming).filter(e => !beforeKeys.has(`${e.agent}\0${e['session-id']}`))
+
+      expect(added).toEqual(expectedAdded)
+
+      if (!hasFrontmatter && incoming.length === 0) {
+        expect(text).toBe(context)
+        continue
+      }
+
       expect(after.data).not.toBeNull()
       expect(after.body).toBe(hasFrontmatter ? body : `\n${body}`)
       if (hasFrontmatter)
         expect(after.data!['extra-key']).toBe(before['extra-key'])
 
-      const expectedAdded: Array<{ key: string, id: string }> = []
-      for (const name of ID_VARS) {
-        const key = PROD_KEYS[name]
-        const old = asIds(before[key])
-        const id = ids[name]
-        const appended = id !== 'null' && !old.includes(id)
-        if (appended)
-          expectedAdded.push({ key, id })
-        expect(asIds(after.data![key])).toEqual(appended ? [...old, id] : old)
-        if (appended) {
-          // 追加后只有一个值写单值，多个写块列表
-          const shape = old.length === 0 ? `${key}: ${id}\n` : `${key}:\n${[...old, id].map(v => `  - ${v}\n`).join('')}`
-          expect(text).toContain(shape)
-        }
+      // 旧字段必须全部被移除
+      for (const legacyKey of LEGACY_KEYS) {
+        expect(Object.hasOwn(after.data!, legacyKey)).toBe(false)
       }
-      expect(added).toEqual(expectedAdded)
-      if (added.length === 0 && hasFrontmatter)
-        expect(text).toBe(context)
 
-      const again = addSessionIds(text, ids, PROD_KEYS)
-      expect(again).toEqual({ text, added: [] })
+      // 有变化时必须写成标准格式(空单行 [] / 非空多行 YAML 块列表，绝不用 JSON flow)
+      if (added.length > 0 || migrated || !hasFrontmatter) {
+        expect(after.data![TAKEOVER_LIST_KEY]).toEqual(afterExpected)
+        expect(after.raw!).toContain(`${renderTakeoverListLines(afterExpected).join('\n')}\n`)
+      }
+      else {
+        expect(text).toBe(context)
+      }
+
+      // 再次运行完全幂等：不新增、不重复迁移、文本逐字不变
+      const again = applyTakeoverEntries(text, incoming)
+      expect(again).toEqual({ text, added: [], migrated: false })
     }
   })
 })
 
 describe('takeoverSession', () => {
-  test('property: 新建后多个 Agent 依次接手 → 各字段按首次出现顺序累积 id，重复接手不改动', () => {
+  test('property: 新建后多个 Agent 依次接手 → takeover-list 按首次出现顺序累积，重复接手不改动', () => {
     const rand = mulberry32(1105)
     for (let i = 0; i < 40; i++) {
       const env = makeEnv()
@@ -1071,52 +1220,108 @@ describe('takeoverSession', () => {
 
       const { data, body } = splitFrontmatter(fs.readFileSync(file, 'utf8'))
       expect(body).toBe(bodyAtCreation)
-      const firstSeen = (values: Array<string | undefined>) => [...new Set(values.filter((v): v is string => !!v))]
-      expect(asIds(data![PROD_KEYS.ClaudeCodeSessionId])).toEqual(firstSeen(sequence.map(a => a.CLAUDE_CODE_SESSION_ID)))
-      expect(asIds(data![PROD_KEYS.CodexSessionId])).toEqual(firstSeen(sequence.map(a => a.CODEX_THREAD_ID)))
-      expect(asIds(data![PROD_KEYS.AntigravitySessionId])).toEqual(firstSeen(sequence.map(a => a.ANTIGRAVITY_CONVERSATION_ID)))
+      const expected = uniqueEntries(sequence.flatMap(agent => expectedTakeoverEntries(agent)))
+      expect(data![TAKEOVER_LIST_KEY]).toEqual(expected)
     }
   })
 
-  test('没有 frontmatter 的旧 CONTEXT.md → 开头补上会话 id 字段，正文不变', () => {
+  test('兼容旧格式 CONTEXT.md：迁移 claude-code-session-id / codex-session-id 为 takeover-list 并移除旧字段', () => {
     const env = makeEnv()
-    seedSession(env, '旧格式', '# 旧格式\n\n正文\n')
-    const { added } = takeoverSession('sessions/旧格式/', {
+    seedSession(
+      env,
+      '旧迁移',
+      [
+        '---',
+        'claude-code-session-id: c-1',
+        'codex-session-id:',
+        '  - x-1',
+        '  - x-2',
+        '---',
+        '',
+        '# 旧迁移',
+        '',
+        '正文',
+        '',
+      ].join('\n'),
+    )
+    const first = takeoverSession('旧迁移', {
+      sessionsDir: env.sessionsDir,
+      env: { ANTIGRAVITY_CONVERSATION_ID: 'a-1' },
+    })
+    expect(first.migrated).toBe(true)
+    expect(first.added).toEqual([{ 'agent': 'Antigravity', 'session-id': 'a-1' }])
+    expect(fs.readFileSync(path.join(env.sessionsDir, '旧迁移', 'CONTEXT.md'), 'utf8')).toBe(
+      [
+        '---',
+        'takeover-list:',
+        '  - agent: ClaudeCode',
+        '    session-id: c-1',
+        '  - agent: Codex',
+        '    session-id: x-1',
+        '  - agent: Codex',
+        '    session-id: x-2',
+        '  - agent: Antigravity',
+        '    session-id: a-1',
+        '---',
+        '',
+        '# 旧迁移',
+        '',
+        '正文',
+        '',
+      ].join('\n'),
+    )
+  })
+
+  test('旧格式 CONTEXT.md 由同一 Agent 接手时同样完成结构迁移，再次运行则幂等不动', () => {
+    const env = makeEnv()
+    seedSession(
+      env,
+      '同agent迁移',
+      '---\nclaude-code-session-id: c-1\ncodex-session-id: null\n---\n\n# 同agent迁移\n',
+    )
+    const first = takeoverSession('同agent迁移', {
       sessionsDir: env.sessionsDir,
       env: { CLAUDE_CODE_SESSION_ID: 'c-1' },
     })
-    expect(added).toEqual([{ key: PROD_KEYS.ClaudeCodeSessionId, id: 'c-1' }])
+    expect(first.migrated).toBe(true)
+    expect(first.added).toEqual([])
+    const expectedText = '---\ntakeover-list:\n  - agent: ClaudeCode\n    session-id: c-1\n---\n\n# 同agent迁移\n'
+    expect(fs.readFileSync(path.join(env.sessionsDir, '同agent迁移', 'CONTEXT.md'), 'utf8')).toBe(expectedText)
+
+    const second = takeoverSession('同agent迁移', {
+      sessionsDir: env.sessionsDir,
+      env: { CLAUDE_CODE_SESSION_ID: 'c-1' },
+    })
+    expect(second.migrated).toBe(false)
+    expect(second.added).toEqual([])
+  })
+
+  test('没有 frontmatter 的旧 CONTEXT.md → 开头补上 takeover-list，正文不变', () => {
+    const env = makeEnv()
+    seedSession(env, '旧格式', '# 旧格式\n\n正文\n')
+    const { added, migrated } = takeoverSession('sessions/旧格式/', {
+      sessionsDir: env.sessionsDir,
+      env: { CLAUDE_CODE_SESSION_ID: 'c-1' },
+    })
+    expect(migrated).toBe(false)
+    expect(added).toEqual([{ 'agent': 'ClaudeCode', 'session-id': 'c-1' }])
     expect(fs.readFileSync(path.join(env.sessionsDir, '旧格式', 'CONTEXT.md'), 'utf8')).toBe(
-      `---\n${PROD_KEYS.ClaudeCodeSessionId}: c-1\n${PROD_KEYS.CodexSessionId}: null\n${PROD_KEYS.AntigravitySessionId}: null\n---\n\n# 旧格式\n\n正文\n`,
+      '---\ntakeover-list:\n  - agent: ClaudeCode\n    session-id: c-1\n---\n\n# 旧格式\n\n正文\n',
     )
   })
 
   test('取不到任何会话 id → 报错且不改文件；session 不存在 → 报错', () => {
     const env = makeEnv()
-    seedSession(env, 'foo', '---\nclaude-code-session-id: null\n---\n')
+    seedSession(env, 'foo', '---\ntakeover-list: []\n---\n')
     expect(() => takeoverSession('foo', { sessionsDir: env.sessionsDir, env: {} })).toThrow(
       '取不到任何 Agent 会话 id',
     )
     expect(fs.readFileSync(path.join(env.sessionsDir, 'foo', 'CONTEXT.md'), 'utf8')).toBe(
-      '---\nclaude-code-session-id: null\n---\n',
+      '---\ntakeover-list: []\n---\n',
     )
     expect(() =>
       takeoverSession('不存在', { sessionsDir: env.sessionsDir, env: { CLAUDE_CODE_SESSION_ID: 'c-1' } }),
     ).toThrow('找不到 session 主记录')
-  })
-
-  test('字段名从生产模板推导；模板缺少会话 id 占位符 → 报错', () => {
-    expect(PROD_KEYS).toEqual({
-      ClaudeCodeSessionId: 'claude-code-session-id',
-      CodexSessionId: 'codex-session-id',
-      AntigravitySessionId: 'antigravity-session-id',
-    })
-    expect(() => sessionIdKeys('---\nclaude-code-session-id: {{ClaudeCodeSessionId}}\n---\n')).toThrow(
-      '缺少 {{CodexSessionId}}',
-    )
-    expect(() =>
-      sessionIdKeys('---\nclaude-code-session-id: {{ClaudeCodeSessionId}}\ncodex-session-id: {{CodexSessionId}}\n---\n'),
-    ).toThrow('缺少 {{AntigravitySessionId}}')
   })
 })
 

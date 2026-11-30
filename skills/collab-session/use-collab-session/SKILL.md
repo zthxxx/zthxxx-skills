@@ -153,8 +153,8 @@ session 的骨架目录由创建脚本生成，其余在某类内容需要独立
   - 关键事实与决策 Facts/Decisions：已核实的关键事实、仍有效的限制及一手来源；需要保留的决策依据写进本 session 的 `adr/`，这里引用结论
   - 关联 Refs：相关产物和一手资料
 - 编辑时保留 blockquote 里的引导说明，章节正文与引导说明、下一标题之间留空行
-- frontmatter 记录处理过本 session 的所有 Agent 会话 id，用于找回对应的对话：创建脚本写入创建者的 id，之后接手的 Agent 用接手脚本追加自己的 id (见 [交接与接手](#交接与接手))；
-  - 只有一个 id 时是单值，多个时是列表，取不到的 id 保持 null
+- frontmatter 的 `takeover-list` 记录处理过本 session 的所有 Agent 会话 id，用于找回对应的对话：创建脚本写入创建者的会话记录，之后接手的 Agent 用接手脚本追加自己的记录 (见 [交接与接手](#交接与接手))；
+  - 没有会话记录时保持单行 `takeover-list: []`，有记录时按多行 YAML 列表记录每条 `agent` 与 `session-id`
 
 
 ## 协作记录的仓库与事项两个层次

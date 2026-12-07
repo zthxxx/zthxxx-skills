@@ -582,9 +582,10 @@ export function runLint(options: {
   snapshot: RepoSnapshot
   config: PatchouliConfig
   device: DeviceContext
+  repoRoot?: string
   configError?: string
 }): LintResult {
-  const { snapshot, config, device, configError } = options
+  const { snapshot, config, device, repoRoot, configError } = options
   const issues: LintIssue[] = []
   const pathExists = device.pathExists ?? (absPath => fs.existsSync(absPath))
   const activeTags = resolveDeviceTags(config, device)
@@ -704,8 +705,10 @@ export function runLint(options: {
         }
 
         const { targetPath, anchor } = resolveRelativeLinkTarget(relPath, target)
+        const targetIsIgnored = isIgnoredPath(targetPath, config.ignore_paths)
         const targetExists = snapshot.files.has(targetPath)
           || directoryExistsInSnapshot(snapshot, targetPath)
+          || (targetIsIgnored && repoRoot !== undefined && pathExists(path.join(repoRoot, targetPath)))
         if (!targetExists) {
           issues.push({
             file: relPath,
@@ -840,6 +843,7 @@ export async function lintRepository(options: LintOptions): Promise<LintResult> 
     config: loaded.config,
     configError: loaded.error,
     device,
+    repoRoot: options.repoRoot,
   })
 }
 

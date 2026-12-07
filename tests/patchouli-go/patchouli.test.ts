@@ -171,6 +171,21 @@ describe('Markdown 链接、锚点与索引可达性 (property-based)', () => {
     expect(rules).toContain('README.md:broken-link')
     expect(res.issues.some(i => i.message.includes('does-not-exist.md'))).toBe(false)
   })
+
+  test('AGENTS.md 指向 .agents/skills/ 忽略目录中的真实文件时视为有效链接', () => {
+    const existing = new Set(['/repo/.agents/skills/patchouli-go/SKILL.md'])
+    const snapshot = makeSnapshot({
+      'AGENTS.md': 'Read [skill](.agents/skills/patchouli-go/SKILL.md) and [missing](.agents/skills/missing.md)\n',
+    })
+    const res = runLint({
+      snapshot,
+      config: DEFAULT_CONFIG,
+      repoRoot: '/repo',
+      device: makeDevice({ pathExists: p => existing.has(p) }),
+    })
+    expect(res.issues.map(i => `${i.file}:${i.rule}`)).toEqual(['AGENTS.md:broken-link'])
+    expect(res.issues[0]!.message).toContain('missing.md')
+  })
 })
 
 describe('绝对路径、~/ 环境路径作用域、禁止词与密钥守卫', () => {

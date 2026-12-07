@@ -1,12 +1,18 @@
 # Project-specific words
+AKIA
 claude
 cspell
+devbox
 feishu
 mtimes
+nothrow
+openai
+patchouli
 pocock
 Pocock
 shopt
 SSOT
 tsconfig
+worktree
 YYMMDDHHmm
 zthxxx

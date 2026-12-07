@@ -1,0 +1,325 @@
+/**
+ * patchouli-go 核心库与 git hooks 单元测试
+ *
+ * 与生产环境完全隔离：内存 RepoSnapshot + os.tmpdir() 临时仓库，经 DeviceContext / options 注入
+ * 替换 hostname、platform、homeDir 与 pathExists，绝不使用 mock/spy。
+ * 采用固定种子 PRNG (mulberry32) 做 property-based 不变量测试，并辅以真实 git hook 端到端验证。
+ *
+ * 用法: bun test tests/patchouli-go/
+ */
+
+import type { DeviceContext, PatchouliConfig, RepoSnapshot } from '../../skills/patchouli-go/scripts/lib'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { $ } from 'bun'
+import { afterEach, describe, expect, test } from 'bun:test'
+import {
+  appendCommitTrailers,
+  DEFAULT_CONFIG,
+  parsePatchouliYaml,
+  resolveDeviceTags,
+  runLint,
+  slugifyGitHubHeading,
+} from '../../skills/patchouli-go/scripts/lib'
+
+const tempDirs: string[] = []
+
+function makeTempDir(prefix = 'patchouli-test-'): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// ---- 固定种子 PRNG (property-based) ----
+
+function mulberry32(seed: number): () => number {
+  let state = seed
+  return () => {
+    state = (state + 0x6D2B79F5) | 0
+    let t = Math.imul(state ^ (state >>> 15), 1 | state)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+function randomSlug(rand: () => number, len = 8): string {
+  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789'
+  let out = 'a'
+  for (let i = 1; i < len; i++) {
+    out += chars[Math.floor(rand() * chars.length)]
+  }
+  return out
+}
+
+function makeSnapshot(entries: Record<string, string>, targets?: string[], deleted?: string[]): RepoSnapshot {
+  const files = new Map<string, string>(Object.entries(entries))
+  return {
+    files,
+    targets: new Set(targets ?? Object.keys(entries)),
+    deleted: new Set(deleted ?? []),
+  }
+}
+
+function makeDevice(overrides: Partial<DeviceContext> = {}): DeviceContext {
+  return {
+    hostname: 'workstation-a',
+    platform: 'darwin',
+    homeDir: '/virtual-home',
+    pathExists: () => true,
+    ...overrides,
+  }
+}
+
+describe('patchouli.yaml 解析与设备 tag 匹配', () => {
+  test('合法 YAML 配置完整解析，含 host_tags 与 forbidden_names', () => {
+    const yaml = [
+      '# yaml-language-server: $schema=./references/patchouli.schema.json',
+      'forbidden_names:',
+      '  - secret-personal-repo',
+      'extra_secret_patterns:',
+      '  - name: corp-key',
+      '    pattern: "CORP_[0-9]{8}"',
+      'host_tags:',
+      '  devbox-common:',
+      '    os: [linux]',
+      '    hostname_patterns: ["^dev-node-"]',
+      '  mac-work:',
+      '    hostnames: [workstation-a, workstation-b]',
+    ].join('\n')
+
+    const { config, error } = parsePatchouliYaml(yaml)
+    expect(error).toBeUndefined()
+    expect(config.forbidden_names).toEqual(['secret-personal-repo'])
+    expect(config.extra_secret_patterns).toEqual([{ name: 'corp-key', pattern: 'CORP_[0-9]{8}' }])
+    expect(resolveDeviceTags(config, { hostname: 'dev-node-01', platform: 'linux' })).toEqual(['devbox-common'])
+    expect(resolveDeviceTags(config, { hostname: 'workstation-a', platform: 'darwin' })).toEqual(['mac-work'])
+    expect(resolveDeviceTags(config, { hostname: 'other-linux', platform: 'linux' })).toEqual([])
+  })
+
+  test('非法 YAML 返回 invalid-config 而不崩溃', () => {
+    const { error } = parsePatchouliYaml('forbidden_names: [unclosed')
+    expect(error).toBeDefined()
+  })
+})
+
+describe('Markdown 链接、锚点与索引可达性 (property-based)', () => {
+  test('随机生成的合法知识库结构全部零报错', () => {
+    const rand = mulberry32(20261208)
+    for (let trial = 0; trial < 20; trial++) {
+      const ruleSlug = randomSlug(rand)
+      const topicSlug = randomSlug(rand)
+      const lessonSlug = randomSlug(rand)
+      const heading = `章节 ${randomSlug(rand, 5)} 标题`
+      const anchor = slugifyGitHubHeading(heading)
+
+      const snapshot = makeSnapshot({
+        'AGENTS.md': `# Guide\n\nSee [rules](rules/INDEX.md) and [lessons](lessons/INDEX.md)\n`,
+        'rules/INDEX.md': `# Rules\n\n- Use tool -> [${ruleSlug}](${ruleSlug}.md#${anchor})\n`,
+        [`rules/${ruleSlug}.md`]: `# ${ruleSlug}\n\n## ${heading}\n\nDetails here.\n`,
+        'lessons/INDEX.md': `# Lessons\n\n- Symptom -> [${lessonSlug}](${topicSlug}/${lessonSlug}.md)\n`,
+        [`lessons/${topicSlug}/${lessonSlug}.md`]: `# ${lessonSlug}\n\nVerified.\n`,
+      })
+
+      const res = runLint({ snapshot, config: DEFAULT_CONFIG, device: makeDevice() })
+      expect(res.issues).toEqual([])
+    }
+  })
+
+  test('未挂入 INDEX.md 的规则与经验必定触发 missing-index-entry', () => {
+    const rand = mulberry32(42)
+    for (let trial = 0; trial < 15; trial++) {
+      const orphan = randomSlug(rand)
+      const snapshot = makeSnapshot({
+        'rules/INDEX.md': '# Rules\n',
+        [`rules/${orphan}.md`]: `# ${orphan}\n`,
+      })
+      const res = runLint({ snapshot, config: DEFAULT_CONFIG, device: makeDevice() })
+      expect(res.issues.some(i => i.rule === 'missing-index-entry' && i.file === `rules/${orphan}.md`)).toBe(true)
+    }
+  })
+
+  test('断开的相对链接、断开的锚点与被删文件入链均被捕获，代码块示例被跳过', () => {
+    const snapshot = makeSnapshot(
+      {
+        'rules/INDEX.md': [
+          '# Rules',
+          '- [ok](ok.md#real-heading)',
+          '- [bad-anchor](ok.md#no-such-heading)',
+          '- [missing](missing.md)',
+          '```markdown',
+          '- [example-ignored](does-not-exist.md)',
+          '```',
+        ].join('\n'),
+        'rules/ok.md': '# Ok\n\n## Real Heading\n\nPlaceholder `[x](<path>.md)` is ignored.\n',
+        'README.md': 'Refers to [gone](rules/deleted.md)\n',
+      },
+      ['rules/INDEX.md', 'rules/ok.md'],
+      ['rules/deleted.md'],
+    )
+
+    const res = runLint({ snapshot, config: DEFAULT_CONFIG, device: makeDevice() })
+    const rules = res.issues.map(i => `${i.file}:${i.rule}`)
+    expect(rules).toContain('rules/INDEX.md:broken-anchor')
+    expect(rules).toContain('rules/INDEX.md:broken-link')
+    expect(rules).toContain('README.md:broken-link')
+    expect(res.issues.some(i => i.message.includes('does-not-exist.md'))).toBe(false)
+  })
+})
+
+describe('绝对路径、~/ 环境路径作用域、禁止词与密钥守卫', () => {
+  test('绝对用户路径与 / 开头仓内链接在正文与代码块中均被拦截', () => {
+    const snapshot = makeSnapshot({
+      'README.md': [
+        'Bad link [root](/rules/INDEX.md)',
+        '```bash',
+        'cat /Users/demo/secret.txt',
+        'cat /home/bob/data.txt',
+        '```',
+        'Safe placeholder: `/Users/<name>/`',
+      ].join('\n'),
+    })
+    const res = runLint({ snapshot, config: DEFAULT_CONFIG, device: makeDevice() })
+    const absIssues = res.issues.filter(i => i.rule === 'absolute-path')
+    expect(absIssues.length).toBe(3)
+  })
+
+  test('~/ 存在性按顶层 / hosts/<tag> / hosts/<hostname> 精确分作用域检查', () => {
+    const config: PatchouliConfig = {
+      ...DEFAULT_CONFIG,
+      host_tags: {
+        'devbox-common': { os: ['linux'] },
+      },
+    }
+
+    const existing = new Set(['/virtual-home/.config/browser-profiles'])
+    const macDevice = makeDevice({
+      hostname: 'workstation-a',
+      platform: 'darwin',
+      pathExists: p => existing.has(p),
+    })
+    const linuxDevice = makeDevice({
+      hostname: 'dev-node-01',
+      platform: 'linux',
+      pathExists: p => existing.has(p),
+    })
+
+    const snapshot = makeSnapshot({
+      'rules/INDEX.md': '- [common](common.md)\n',
+      'rules/common.md': 'Shared dir `~/.config/browser-profiles` and missing `~/.missing-top` and placeholder `~/Project/<repo>`\n',
+      'hosts/devbox-common/rules/INDEX.md': '- [box](box.md)\n',
+      'hosts/devbox-common/rules/box.md': 'Devbox path `~/.devbox-only`\n',
+      'hosts/workstation-b/rules/INDEX.md': '- [laptop](laptop.md)\n',
+      'hosts/workstation-b/rules/laptop.md': 'Other host path `~/.other-only`\n',
+    })
+
+    // Mac 上：只报顶层 missing-top，不报 devbox-common 与 workstation-b
+    const macRes = runLint({ snapshot, config, device: macDevice })
+    expect(macRes.issues.map(i => `${i.file}:${i.rule}`)).toEqual(['rules/common.md:missing-home-path'])
+
+    // Linux devbox 上：报顶层 missing-top 与 hosts/devbox-common 的 ~/.devbox-only，不报 workstation-b
+    const linuxRes = runLint({ snapshot, config, device: linuxDevice })
+    expect(linuxRes.issues.map(i => `${i.file}:${i.rule}`)).toEqual([
+      'hosts/devbox-common/rules/box.md:missing-home-path',
+      'rules/common.md:missing-home-path',
+    ])
+  })
+
+  test('forbidden_names 与密钥在全文 (含代码块) 拦截，但跳过 patchouli.yaml 自身', () => {
+    const config: PatchouliConfig = {
+      ...DEFAULT_CONFIG,
+      forbidden_names: ['private-parent-repo'],
+      extra_secret_patterns: [{ name: 'corp-tok', pattern: 'CORP_TOK_[0-9]{10}' }],
+    }
+    const fakeGhToken = `ghp_${'a1B2c3D4e5'.repeat(4)}`
+    const snapshot = makeSnapshot({
+      'patchouli.yaml': 'forbidden_names:\n  - private-parent-repo\nextra_secret_patterns:\n  - name: corp-tok\n    pattern: CORP_TOK_[0-9]{10}\n',
+      'README.md': [
+        '```sh',
+        'echo private-parent-repo',
+        `TOKEN=${fakeGhToken}`,
+        'CORP=CORP_TOK_1234567890',
+        '```',
+      ].join('\n'),
+    })
+
+    const res = runLint({ snapshot, config, device: makeDevice() })
+    expect(res.issues.every(i => i.file === 'README.md')).toBe(true)
+    expect(res.issues.map(i => i.rule).sort()).toEqual(['forbidden-name', 'secret-detected', 'secret-detected'])
+  })
+})
+
+describe('Commit Trailer 注入幂等性 (property-based)', () => {
+  test('连续多次调用 appendCommitTrailers 保持幂等且保留注释块', () => {
+    const rand = mulberry32(99)
+    for (let i = 0; i < 15; i++) {
+      const host = `host-${randomSlug(rand, 4)}`
+      const sid = randomSlug(rand, 12)
+      const original = `docs(rules): update ${randomSlug(rand, 5)}\n\n# Please enter the commit message\n# On branch main\n`
+      const once = appendCommitTrailers(original, {
+        hostname: host,
+        env: { CLAUDE_CODE_SESSION_ID: sid },
+      })
+      const twice = appendCommitTrailers(once, {
+        hostname: host,
+        env: { CLAUDE_CODE_SESSION_ID: sid },
+      })
+      expect(once).toBe(twice)
+      expect(once).toContain(`Host: ${host}`)
+      expect(once).toContain(`Agent-Session: claude/${sid}`)
+      expect(once.indexOf(`Host: ${host}`)).toBeLessThan(once.indexOf('# Please enter'))
+    }
+  })
+
+  test('人工提交无 Agent 环境变量时仅追加 Host', () => {
+    const out = appendCommitTrailers('docs(board): update status\n', {
+      hostname: 'workstation-a',
+      env: {},
+    })
+    expect(out).toContain('Host: workstation-a')
+    expect(out).not.toContain('Agent-Session:')
+  })
+})
+
+describe('真实 git 仓库与 hooks 端到端验证', () => {
+  test('install-hooks 后，违规提交被 pre-commit 拦截，合规提交自动带 Host 与 Agent-Session trailer', async () => {
+    const repoDir = makeTempDir('patchouli-e2e-')
+    const skillScriptsDir = path.resolve(import.meta.dir, '../../skills/patchouli-go/scripts')
+
+    await $`git init -q`.cwd(repoDir).quiet()
+    await $`git config user.name test-user`.cwd(repoDir).quiet()
+    await $`git config user.email test@example.invalid`.cwd(repoDir).quiet()
+
+    await $`bun ${path.join(skillScriptsDir, 'install-hooks.ts')}`.cwd(repoDir).quiet()
+
+    fs.mkdirSync(path.join(repoDir, 'rules'), { recursive: true })
+    fs.writeFileSync(path.join(repoDir, 'rules/INDEX.md'), '# Rules\n')
+    fs.writeFileSync(path.join(repoDir, 'rules/orphan.md'), '# Orphan\n')
+    await $`git add rules/`.cwd(repoDir).quiet()
+
+    const badCommit = await $`git commit -m "feat(rules): add orphan"`.cwd(repoDir).nothrow().quiet()
+    expect(badCommit.exitCode).not.toBe(0)
+    expect(badCommit.stderr.toString()).toContain('missing-index-entry')
+
+    fs.writeFileSync(path.join(repoDir, 'rules/wip-dirty.md'), 'Bad /Users/demo/leak\n')
+    fs.writeFileSync(path.join(repoDir, 'rules/INDEX.md'), '# Rules\n\n- Use orphan -> [orphan.md](orphan.md)\n')
+    await $`git add rules/INDEX.md`.cwd(repoDir).quiet()
+
+    const goodCommit = await $`git commit -m "feat(rules): add orphan with index"`
+      .cwd(repoDir)
+      .env({ ...process.env, CLAUDE_CODE_SESSION_ID: 'deadbeef-1234' })
+      .nothrow()
+      .quiet()
+    expect(goodCommit.exitCode).toBe(0)
+
+    const logMsg = await $`git log -1 --format=%B`.cwd(repoDir).quiet().text()
+    expect(logMsg).toContain('Host: ')
+    expect(logMsg).toContain('Agent-Session: claude/deadbeef-1234')
+  })
+})

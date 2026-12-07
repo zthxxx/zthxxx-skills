@@ -1,0 +1,89 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/zthxxx/zthxxx-skills/main/skills/patchouli-go/references/patchouli.schema.json",
+  "title": "patchouli-go Repository Configuration",
+  "description": "Configuration schema for patchouli.yaml in a knowledge repository managed by patchouli-go.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "forbidden_names": {
+      "type": "array",
+      "description": "Case-insensitive substrings forbidden anywhere in repository files (including code blocks), e.g., preventing reverse references to a parent personal repository.",
+      "default": [],
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "extra_secret_patterns": {
+      "type": "array",
+      "description": "Additional regex patterns for repository-specific or internal secrets/tokens checked across full file text.",
+      "default": [],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "pattern"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Human-readable identifier shown in lint error output."
+          },
+          "pattern": {
+            "type": "string",
+            "minLength": 1,
+            "description": "JavaScript regular expression source."
+          }
+        }
+      }
+    },
+    "host_tags": {
+      "type": "object",
+      "description": "Mapping from device group tag name (matching hosts/<tag>/) to matching predicates for the current machine.",
+      "default": {},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Optional note explaining which machines belong to this tag."
+          },
+          "hostnames": {
+            "type": "array",
+            "description": "Exact hostname -s values belonging to this tag.",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "hostname_patterns": {
+            "type": "array",
+            "description": "Regex patterns matched against hostname -s.",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "os": {
+            "type": "array",
+            "description": "Node/Bun process.platform values (e.g., darwin, linux, win32) belonging to this tag.",
+            "items": {
+              "type": "string",
+              "enum": ["darwin", "linux", "win32"]
+            }
+          }
+        }
+      }
+    },
+    "ignore_paths": {
+      "type": "array",
+      "description": "Additional repo-relative path prefixes ignored by lint (on top of .git/, .agents/, .claude/, node_modules/).",
+      "default": [],
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  }
+}

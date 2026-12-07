@@ -35,6 +35,11 @@ Agent 与人在仓库里协作的 session 规范：一件事项一个 `sessions/
 - [setup-collab-session](./skills/collab-session/setup-collab-session/)：让一个仓库接入 use-collab-session，用 `/setup-collab-session` 手动调用。检查环境、写入常驻指引，处理与现有规范和第三方 skills (目前内置 Matt Pocock 系列) 的冲突，并迁移文件；跑完后仓库就是 use-collab-session 的结构
 
 
+### [patchouli-go](./skills/patchouli-go/)
+
+跨项目、跨设备知识仓库的目录分类、协作规范、`setup` 流程与 Bun TypeScript lint / git hooks 套件：按 `rules/`、`lessons/`、`board/` 与可选 `hosts/<tag|hostname>/` 分区，采用分层索引渐进式披露 (Progressive Disclosure) 与 Single Source of Truth 原则，支持 `patchouli.yaml` + JSON Schema 差异配置与来源追溯 commit trailer
+
+
 ## Development
 
 Requires [pnpm](https://pnpm.io/) for package management and [Bun](https://bun.sh/) as the script runtime.

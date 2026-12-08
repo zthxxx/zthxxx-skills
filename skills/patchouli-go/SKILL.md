@@ -92,19 +92,16 @@ description: 跨项目、跨设备、多 Agent 协同、Agent 与人协作的知
 - **路径写法**：仓库内引用一律用相对路径，引用仓库外路径统一用 `~/` 开头，禁止出现包含用户名的绝对路径
 
 
-## 配置文件 `patchouli-go.yaml`
+## 配置文件 `patchouli-go.yaml` (按需创建)
 
-配置文件采用 YAML 格式，模板见 [patchouli-go.template.yaml](references/patchouli-go.template.yaml)
-(可运行 `bun <skill-dir>/scripts/init-config.ts` 一键生成)，
+仓库目录结构 (`rules/`、`lessons/`、`board/`、`hosts/`) 均由本 skill 固定约定，无需在配置里重复声明。
+`patchouli-go.yaml` **仅在需要声明 `host_tags` 或额外 `ignore_paths` 时创建**；若本仓库不需要这两项，可省略该文件。
+一旦存在该文件，不得留空或写空字段，模板见 [patchouli-go.template.yaml](references/patchouli-go.template.yaml)
+(可运行 `bun <skill-dir>/scripts/init-config.ts` 生成)，
 首行应通过 `# yaml-language-server: $schema=...` 指向 [patchouli-go.schema.json](references/patchouli-go.schema.json) 以启用校验与补全
   (或对应公开 raw Schema URL)
 
-必填字段 (不得为空，空文件或未填写时 lint 拦截)：
-
-- `name`：当前知识经验仓库的名称标识 (非空字符串)
-- `zones`：本仓库实际启用的知识分区列表 (非空数组，取值自 `rules`、`lessons`、`board`、`hosts`)
-
-可选字段 (不需要时直接省略，不在配置中留空占位)：
+可配置字段 (至少配置一项有效内容，不用即省略)：
 
 - `host_tags`：启用 `hosts/` 且需要设备分组 `<tag>` 时声明匹配条件 (`hostnames`、`hostname_patterns`、`os`)，
   供 lint 判断本机归属哪些 `hosts/<tag>/`
@@ -137,9 +134,9 @@ description: 跨项目、跨设备、多 Agent 协同、Agent 与人协作的知
 - **运行方式**：`bun <skill-dir>/scripts/lint.ts` (默认检查暂存区 `--staged`，全量检查加 `--all`)；
   安装 git hooks 运行 `bun <skill-dir>/scripts/install-hooks.ts`
 - **阻断检查项** (只有错误、没有警告；只拦暂存区本次引入的问题；密钥与禁词等通用安全/拼写检查交由 `gitleaks`、`cspell` 等专门工具处理)：
-  1. 根目录 `patchouli-go.yaml` 存在、非空、顶部带 `$schema` 指向，且包含非空必填字段 (`name`、`zones`)
+  1. 若存在 `patchouli-go.yaml`，必须非空、顶部带 `$schema` 指向，且包含至少一项有效配置 (`host_tags` 或 `ignore_paths`)
   2. 正文相对链接与 `#anchor` 指向有效 (跳过代码块、inline code 说明路径及 `<...>` 占位)
-  3. 已启用分区中 `rules/` 与 `lessons/` (含 `hosts/` 下目录) 的所有文档均被所属 `INDEX.md` 链接
+  3. `rules/` 与 `lessons/` (含 `hosts/` 下目录) 的所有文档均被所属 `INDEX.md` 链接
   4. 全文 (含代码块) 无绝对路径 (`/Users/<user>/`、`/home/<user>/`、`/root/` 与 `/` 开头仓内链接)
   5. `~/` 环境路径存在性：顶层在每台设备校验，缺失即报错提醒建齐环境；
      `hosts/<tag>/` 仅在匹配该 tag 的设备校验；`hosts/<hostname>/` 仅在本机校验 (含 `<...>` 或 `*` 占位的跳过)

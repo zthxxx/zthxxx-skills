@@ -2,40 +2,19 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://raw.githubusercontent.com/zthxxx/zthxxx-skills/main/skills/patchouli-go/references/patchouli-go.schema.json",
   "title": "patchouli-go Repository Configuration",
-  "description": "Configuration schema for patchouli-go.yaml in a knowledge & experience repository managed by patchouli-go.",
+  "description": "Optional configuration schema for patchouli-go.yaml. Only needed when declaring host_tags or extra ignore_paths; must not be left empty when present.",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "name",
-    "zones"
-  ],
+  "minProperties": 1,
   "properties": {
-    "name": {
-      "type": "string",
-      "minLength": 1,
-      "description": "Identifier of this knowledge & experience repository (e.g., repository directory name)."
-    },
-    "zones": {
-      "type": "array",
-      "minItems": 1,
-      "uniqueItems": true,
-      "description": "Enabled knowledge zones managed by patchouli-go in this repository.",
-      "items": {
-        "type": "string",
-        "enum": [
-          "rules",
-          "lessons",
-          "board",
-          "hosts"
-        ]
-      }
-    },
     "host_tags": {
       "type": "object",
-      "description": "Optional mapping from device group tag (matching hosts/<tag>/) to matching predicates for the current machine.",
+      "minProperties": 1,
+      "description": "Mapping from device group tag (matching hosts/<tag>/) to matching predicates for the current machine.",
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,
+        "minProperties": 1,
         "properties": {
           "description": {
             "type": "string",
@@ -74,7 +53,8 @@
     },
     "ignore_paths": {
       "type": "array",
-      "description": "Optional repo-relative path prefixes ignored by lint (on top of .git/, .agents/, .claude/, node_modules/).",
+      "minItems": 1,
+      "description": "Additional repo-relative path prefixes ignored by lint (on top of .git/, .agents/, .claude/, node_modules/).",
       "items": {
         "type": "string",
         "minLength": 1

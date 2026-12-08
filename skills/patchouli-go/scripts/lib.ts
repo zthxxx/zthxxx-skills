@@ -1,8 +1,9 @@
 /**
  * patchouli-go 核心库：配置加载、设备 tag 解析、Markdown 校验与 commit trailer 处理
  *
- * 职责聚焦于知识经验仓库的结构规范：配置文件有效性、相对链接与锚点、
- * 已启用分区的 INDEX.md 渐进式披露可达性，以及跨设备路径规范 (无绝对路径、~/ 作用域存在性)。
+ * 职责聚焦于知识经验仓库的固定结构约定 (rules/、lessons/、board/、hosts/)：
+ * 相对链接与锚点、rules/ 与 lessons/ 的 INDEX.md 渐进式披露可达性、
+ * 跨设备路径规范 (无绝对路径、~/ 作用域存在性) 以及可选 patchouli-go.yaml 的非空有效性。
  * 通用密钥扫描与禁词检查交由专门工具 (如 gitleaks、cspell) 负责，不耦合进本库。
  *
  * 设计为纯函数 + 显式依赖注入 (DeviceContext / RepoSnapshot / pathExists)，
@@ -16,8 +17,6 @@ import { $ } from 'bun'
 
 // ---- 类型定义 (declare-before-implement) ----
 
-export type ZoneName = 'rules' | 'lessons' | 'board' | 'hosts'
-
 export interface HostTagRule {
   description?: string
   hostnames?: string[]
@@ -26,8 +25,6 @@ export interface HostTagRule {
 }
 
 export interface PatchouliConfig {
-  name: string
-  zones: ZoneName[]
   host_tags: Record<string, HostTagRule>
   ignore_paths: string[]
 }
@@ -40,8 +37,7 @@ export interface DeviceContext {
 }
 
 export type LintRuleId
-  = | 'missing-config'
-    | 'invalid-config'
+  = | 'invalid-config'
     | 'broken-link'
     | 'broken-anchor'
     | 'missing-index-entry'
@@ -49,7 +45,7 @@ export type LintRuleId
     | 'missing-home-path'
 
 export interface ConfigValidationError {
-  rule: 'missing-config' | 'invalid-config'
+  rule: 'invalid-config'
   message: string
   fix: string
 }
@@ -143,7 +139,6 @@ const YAML_SCHEMA_COMMENT_RE = /^#\s*yaml-language-server:\s*\$schema=\S+/m
 
 export const CONFIG_FILENAME = 'patchouli-go.yaml'
 export const CONFIG_FILENAMES = ['patchouli-go.yaml', 'patchouli-go.yml'] as const
-export const VALID_ZONES: readonly ZoneName[] = ['rules', 'lessons', 'board', 'hosts'] as const
 
 export const DEFAULT_IGNORE_PREFIXES = [
   '.git/',
@@ -153,8 +148,6 @@ export const DEFAULT_IGNORE_PREFIXES = [
 ] as const
 
 export const DEFAULT_CONFIG: PatchouliConfig = {
-  name: 'default',
-  zones: ['rules', 'lessons', 'board', 'hosts'],
   host_tags: {},
   ignore_paths: [],
 }
@@ -177,19 +170,15 @@ export function isIgnoredPath(relPath: string, extraIgnores: readonly string[] =
   return false
 }
 
-function isZoneName(value: unknown): value is ZoneName {
-  return typeof value === 'string' && (VALID_ZONES as readonly string[]).includes(value)
-}
-
 export function parsePatchouliYaml(raw: string): { config: PatchouliConfig, errors: ConfigValidationError[] } {
   const errors: ConfigValidationError[] = []
-  const templateFix = '运行 bun <skill-dir>/scripts/init-config.ts 或参照 references/patchouli-go.template.yaml 填写必填字段 (name、zones) 与顶部 $schema 声明'
+  const emptyFix = `若本仓库需要设备分组或忽略路径，请填写非空的 host_tags / ignore_paths；若不需要则直接删除 ${CONFIG_FILENAME}`
 
   if (raw.trim().length === 0) {
     errors.push({
       rule: 'invalid-config',
       message: `${CONFIG_FILENAME} 不能为空文件`,
-      fix: templateFix,
+      fix: emptyFix,
     })
     return { config: DEFAULT_CONFIG, errors }
   }
@@ -207,8 +196,8 @@ export function parsePatchouliYaml(raw: string): { config: PatchouliConfig, erro
     if (parsed === null || parsed === undefined) {
       errors.push({
         rule: 'invalid-config',
-        message: `${CONFIG_FILENAME} 未包含有效配置字段 (不能仅保留空内容或注释)`,
-        fix: templateFix,
+        message: `${CONFIG_FILENAME} 未包含有效配置项 (不能仅保留空内容或注释)`,
+        fix: emptyFix,
       })
       return { config: DEFAULT_CONFIG, errors }
     }
@@ -216,56 +205,30 @@ export function parsePatchouliYaml(raw: string): { config: PatchouliConfig, erro
       errors.push({
         rule: 'invalid-config',
         message: `${CONFIG_FILENAME} 顶层必须是 YAML 映射对象`,
-        fix: templateFix,
+        fix: emptyFix,
       })
       return { config: DEFAULT_CONFIG, errors }
     }
+
     const obj = parsed as Record<string, unknown>
-
-    // 校验必填字段: name (非空字符串)
-    const name = typeof obj.name === 'string' ? obj.name.trim() : ''
-    if (name.length === 0) {
-      errors.push({
-        rule: 'invalid-config',
-        message: `${CONFIG_FILENAME} 缺少必填字段 "name" 或值为空`,
-        fix: '填写当前知识经验仓库的名称 (非空字符串)',
-      })
-    }
-
-    // 校验必填字段: zones (非空合法分区列表)
-    const zones: ZoneName[] = []
-    if (!Array.isArray(obj.zones) || obj.zones.length === 0) {
-      errors.push({
-        rule: 'invalid-config',
-        message: `${CONFIG_FILENAME} 缺少必填数组字段 "zones" 或列表为空`,
-        fix: `至少声明一个启用的分区 (${VALID_ZONES.join(', ')})`,
-      })
-    }
-    else {
-      const seen = new Set<string>()
-      for (const z of obj.zones) {
-        if (!isZoneName(z)) {
-          errors.push({
-            rule: 'invalid-config',
-            message: `${CONFIG_FILENAME} 的 zones 包含非法分区 "${String(z)}"`,
-            fix: `zones 仅允许取值: ${VALID_ZONES.join(', ')}`,
-          })
-        }
-        else if (!seen.has(z)) {
-          seen.add(z)
-          zones.push(z)
-        }
+    const allowedKeys = new Set(['host_tags', 'ignore_paths'])
+    for (const key of Object.keys(obj)) {
+      if (!allowedKeys.has(key)) {
+        errors.push({
+          rule: 'invalid-config',
+          message: `${CONFIG_FILENAME} 包含未定义的配置项 "${key}"`,
+          fix: '仅允许配置 host_tags 与 ignore_paths，参照 patchouli-go.schema.json 移除多余字段',
+        })
       }
     }
 
-    // 可选字段: ignore_paths
     let ignore_paths: string[] = []
     if (obj.ignore_paths !== undefined) {
-      if (!Array.isArray(obj.ignore_paths)) {
+      if (!Array.isArray(obj.ignore_paths) || obj.ignore_paths.length === 0) {
         errors.push({
           rule: 'invalid-config',
-          message: `${CONFIG_FILENAME} 的可选字段 "ignore_paths" 必须是字符串数组`,
-          fix: '改为字符串数组或直接省略该字段',
+          message: `${CONFIG_FILENAME} 的 "ignore_paths" 必须是非空字符串数组 (不用时直接省略)`,
+          fix: '填入至少一个路径前缀，或删除空的 ignore_paths 字段',
         })
       }
       else {
@@ -273,14 +236,18 @@ export function parsePatchouliYaml(raw: string): { config: PatchouliConfig, erro
       }
     }
 
-    // 可选字段: host_tags
     const host_tags: Record<string, HostTagRule> = {}
     if (obj.host_tags !== undefined) {
-      if (typeof obj.host_tags !== 'object' || obj.host_tags === null || Array.isArray(obj.host_tags)) {
+      if (
+        typeof obj.host_tags !== 'object'
+        || obj.host_tags === null
+        || Array.isArray(obj.host_tags)
+        || Object.keys(obj.host_tags).length === 0
+      ) {
         errors.push({
           rule: 'invalid-config',
-          message: `${CONFIG_FILENAME} 的可选字段 "host_tags" 必须是映射对象`,
-          fix: '改为 tag → 匹配规则的映射对象，或直接省略该字段',
+          message: `${CONFIG_FILENAME} 的 "host_tags" 必须是非空映射对象 (不用时直接省略)`,
+          fix: '填入至少一个设备分组 tag 规则，或删除空的 host_tags 字段',
         })
       }
       else {
@@ -302,13 +269,16 @@ export function parsePatchouliYaml(raw: string): { config: PatchouliConfig, erro
       }
     }
 
+    if (Object.keys(host_tags).length === 0 && ignore_paths.length === 0 && errors.length === 0) {
+      errors.push({
+        rule: 'invalid-config',
+        message: `${CONFIG_FILENAME} 未包含任何有效配置项`,
+        fix: emptyFix,
+      })
+    }
+
     return {
-      config: {
-        name: name || DEFAULT_CONFIG.name,
-        zones: zones.length > 0 ? zones : DEFAULT_CONFIG.zones,
-        host_tags,
-        ignore_paths,
-      },
+      config: { host_tags, ignore_paths },
       errors,
     }
   }
@@ -325,14 +295,8 @@ export function parsePatchouliYaml(raw: string): { config: PatchouliConfig, erro
 export function loadConfigFromSnapshot(snapshot: RepoSnapshot): { config: PatchouliConfig, errors: ConfigValidationError[] } {
   const raw = snapshot.files.get('patchouli-go.yaml') ?? snapshot.files.get('patchouli-go.yml')
   if (raw === undefined) {
-    return {
-      config: DEFAULT_CONFIG,
-      errors: [{
-        rule: 'missing-config',
-        message: `仓库根目录缺少必填配置文件 "${CONFIG_FILENAME}"`,
-        fix: '运行 bun <skill-dir>/scripts/init-config.ts 从模板生成 patchouli-go.yaml 并暂存',
-      }],
-    }
+    // 无 host_tags / ignore_paths 需求时，允许省略 patchouli-go.yaml
+    return { config: DEFAULT_CONFIG, errors: [] }
   }
   return parsePatchouliYaml(raw)
 }
@@ -585,28 +549,25 @@ export async function loadRepoSnapshot(repoRoot: string, mode: LintMode): Promis
 
 // ---- 核心校验逻辑 ----
 
-/** 判断一个知识文件归属哪一份 INDEX.md (仅针对 config.zones 已启用的分区) */
-export function resolveOwningIndex(relPath: string, enabledZones: readonly ZoneName[]): string | null {
+/** 判断一个知识文件归属哪一份 INDEX.md (遵循固定目录约定 rules/ 与 lessons/，含 hosts/<scope>/ 下) */
+export function resolveOwningIndex(relPath: string): string | null {
   const posix = toPosixPath(relPath)
   if (!posix.endsWith('.md')) {
     return null
   }
   const topMatch = posix.match(TOP_KNOWLEDGE_RE)
   if (topMatch) {
-    const zone = topMatch[1] as ZoneName
-    if (!enabledZones.includes(zone) || topMatch[2] === 'INDEX.md') {
+    if (topMatch[2] === 'INDEX.md') {
       return null
     }
-    return `${zone}/INDEX.md`
+    return `${topMatch[1]}/INDEX.md`
   }
   const hostMatch = posix.match(HOST_KNOWLEDGE_RE)
-  if (hostMatch && enabledZones.includes('hosts')) {
-    const prefix = hostMatch[1]!
-    const zone = prefix.endsWith('/rules') ? 'rules' : 'lessons'
-    if (!enabledZones.includes(zone) || hostMatch[2] === 'INDEX.md') {
+  if (hostMatch) {
+    if (hostMatch[2] === 'INDEX.md') {
       return null
     }
-    return `${prefix}/INDEX.md`
+    return `${hostMatch[1]}/INDEX.md`
   }
   return null
 }
@@ -694,7 +655,6 @@ export function runLint(options: {
 
     const lines = content.split(LINE_SPLIT_RE)
 
-    // 全文检查绝对用户路径 (含代码块)
     for (let idx = 0; idx < lines.length; idx++) {
       const line = lines[idx]!
       const lineNo = idx + 1
@@ -804,7 +764,7 @@ export function runLint(options: {
 
   const indexesToVerify = new Set<string>()
   for (const relPath of checkedTargets) {
-    const owner = resolveOwningIndex(relPath, config.zones)
+    const owner = resolveOwningIndex(relPath)
     if (owner) {
       indexesToVerify.add(owner)
     }
@@ -831,7 +791,7 @@ export function runLint(options: {
       if (isIgnoredPath(relPath, config.ignore_paths)) {
         continue
       }
-      const owner = resolveOwningIndex(relPath, config.zones)
+      const owner = resolveOwningIndex(relPath)
       if (owner !== indexFile) {
         continue
       }

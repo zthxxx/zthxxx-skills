@@ -80,69 +80,56 @@ function makeDevice(overrides: Partial<DeviceContext> = {}): DeviceContext {
   }
 }
 
-describe('patchouli-go.yaml 解析、必填校验、模板与设备 tag 匹配', () => {
-  test('仅填必填字段 (name + zones) 与可选 host_tags 均可完整解析', () => {
-    const minimalYaml = [
-      '# yaml-language-server: $schema=./references/patchouli-go.schema.json',
-      'name: demo-notes',
-      'zones:',
-      '  - rules',
-      '  - lessons',
-    ].join('\n')
-    const minParsed = parsePatchouliYaml(minimalYaml)
-    expect(minParsed.errors).toEqual([])
-    expect(minParsed.config.name).toBe('demo-notes')
-    expect(minParsed.config.zones).toEqual(['rules', 'lessons'])
-    expect(minParsed.config.host_tags).toEqual({})
+describe('patchouli-go.yaml 解析、非空校验、模板与设备 tag 匹配', () => {
+  test('无配置文件时允许默认通过；有配置文件时完整解析 host_tags 与 ignore_paths', () => {
+    const noCfg = loadConfigFromSnapshot(makeSnapshot({ 'README.md': '# Simple\n' }))
+    expect(noCfg.errors).toEqual([])
+    expect(noCfg.config).toEqual(DEFAULT_CONFIG)
 
-    const fullYaml = [
+    const yaml = [
       '# yaml-language-server: $schema=./references/patchouli-go.schema.json',
-      'name: shared-notes',
-      'zones: [rules, lessons, board, hosts]',
       'host_tags:',
       '  devbox-common:',
       '    os: [linux]',
       '    hostname_patterns: ["^dev-node-"]',
       '  mac-work:',
       '    hostnames: [workstation-a, workstation-b]',
+      'ignore_paths:',
+      '  - drafts/',
     ].join('\n')
 
-    const { config, errors } = parsePatchouliYaml(fullYaml)
+    const { config, errors } = parsePatchouliYaml(yaml)
     expect(errors).toEqual([])
+    expect(config.ignore_paths).toEqual(['drafts/'])
     expect(resolveDeviceTags(config, { hostname: 'dev-node-01', platform: 'linux' })).toEqual(['devbox-common'])
     expect(resolveDeviceTags(config, { hostname: 'workstation-a', platform: 'darwin' })).toEqual(['mac-work'])
     expect(resolveDeviceTags(config, { hostname: 'other-linux', platform: 'linux' })).toEqual([])
   })
 
-  test('空文件、仅注释文件、缺 $schema、空 name、空/非法 zones 均返回 invalid-config', () => {
+  test('空文件、仅注释、缺 $schema、空字段占位或未定义字段均返回 invalid-config', () => {
     expect(parsePatchouliYaml('').errors.length).toBeGreaterThan(0)
     expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\n# only comments\n').errors.length).toBeGreaterThan(0)
-    expect(parsePatchouliYaml('name: demo\nzones: [rules]\n').errors.some(e => e.message.includes('$schema'))).toBe(true)
-    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nname: ""\nzones: [rules]\n').errors.some(e => e.message.includes('"name"'))).toBe(true)
-    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nname: demo\nzones: []\n').errors.some(e => e.message.includes('"zones"'))).toBe(true)
-    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nname: demo\nzones: [unknown]\n').errors.some(e => e.message.includes('非法分区'))).toBe(true)
-    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nname: [unclosed').errors.length).toBeGreaterThan(0)
+    expect(parsePatchouliYaml('host_tags:\n  a: { os: [linux] }\n').errors.some(e => e.message.includes('$schema'))).toBe(true)
+    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nhost_tags: {}\n').errors.length).toBeGreaterThan(0)
+    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nignore_paths: []\n').errors.length).toBeGreaterThan(0)
+    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nunknown_key: true\n').errors.some(e => e.message.includes('unknown_key'))).toBe(true)
+    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nhost_tags: [unclosed').errors.length).toBeGreaterThan(0)
   })
 
-  test('未填写 name 的原始模板会被拦截；init-config.ts 自动填入 name 后直接通过校验', async () => {
-    const emptyRepo = makeSnapshot({ 'README.md': '# Empty\n' })
-    expect(loadConfigFromSnapshot(emptyRepo).errors.map(e => e.rule)).toEqual(['missing-config'])
-
-    // 原始模板中 name 为空字符串，未填写前不允许直接提交
+  test('内置模板与 init-config.ts 产出直接通过校验', async () => {
     const templatePath = path.resolve(import.meta.dir, '../../skills/patchouli-go/references/patchouli-go.template.yaml')
     const templateContent = fs.readFileSync(templatePath, 'utf8')
-    expect(parsePatchouliYaml(templateContent).errors.some(e => e.message.includes('"name"'))).toBe(true)
+    expect(parsePatchouliYaml(templateContent).errors).toEqual([])
 
     const repoDir = makeTempDir('patchouli-init-cfg-')
-    const { targetPath, name } = initConfigFile({ repoRoot: repoDir, zones: ['rules', 'lessons', 'board', 'hosts'] })
+    const { targetPath } = initConfigFile({ repoRoot: repoDir })
     expect(fs.existsSync(targetPath)).toBe(true)
-    expect(name).toBe(path.basename(repoDir))
     const res = await lintRepository({ repoRoot: repoDir, mode: 'all', device: makeDevice() })
     expect(res.issues).toEqual([])
   })
 })
 
-describe('Markdown 链接、锚点与已启用分区的索引可达性 (property-based)', () => {
+describe('Markdown 链接、锚点与索引可达性 (property-based)', () => {
   test('随机生成的合法知识经验仓库结构全部零报错', () => {
     const rand = mulberry32(20261208)
     for (let trial = 0; trial < 20; trial++) {
@@ -165,9 +152,8 @@ describe('Markdown 链接、锚点与已启用分区的索引可达性 (property
     }
   })
 
-  test('未挂入 INDEX.md 的已启用分区规则必定触发 missing-index-entry，未启用分区不强制校验', () => {
+  test('未挂入 INDEX.md 的规则与经验必定触发 missing-index-entry', () => {
     const rand = mulberry32(42)
-    const rulesOnlyConfig: PatchouliConfig = { ...DEFAULT_CONFIG, zones: ['rules'] }
     for (let trial = 0; trial < 15; trial++) {
       const orphan = randomSlug(rand)
       const snapshot = makeSnapshot({
@@ -176,8 +162,11 @@ describe('Markdown 链接、锚点与已启用分区的索引可达性 (property
         'lessons/INDEX.md': '# Lessons\n',
         [`lessons/topic/${orphan}.md`]: `# ${orphan}\n`,
       })
-      const res = runLint({ snapshot, config: rulesOnlyConfig, device: makeDevice() })
-      expect(res.issues.map(i => `${i.file}:${i.rule}`)).toEqual([`rules/${orphan}.md:missing-index-entry`])
+      const res = runLint({ snapshot, config: DEFAULT_CONFIG, device: makeDevice() })
+      expect(res.issues.map(i => `${i.file}:${i.rule}`).sort()).toEqual([
+        `lessons/topic/${orphan}.md:missing-index-entry`,
+        `rules/${orphan}.md:missing-index-entry`,
+      ])
     }
   })
 

@@ -1,10 +1,10 @@
 # patchouli-go Setup 指南
 
-> 当新建一座知识仓库、将已有仓库接入 `patchouli-go`，或配置全局 `AGENTS.md` / `CLAUDE.md` 入口时执行本流程。
+> 当新建一座知识仓库、将已有仓库接入 `patchouli-go`，或配置全局 `AGENTS.md` / `CLAUDE.md` 入口时执行本流程；
 > 本流程定义了需要写入仓库级与全局入口的协作事项；具体仓库名称、本地路径与设备清单由当前环境按需填入
 
 
-## 一、初始化知识仓库目录与配置
+## 初始化知识仓库目录与配置
 
 1. **创建知识协作目录**：按需建立 `rules/`、`lessons/`、`board/`，跨多台设备时建立 `hosts/`，
    并在每个 `rules/` 与 `lessons/` 目录下创建 `INDEX.md`
@@ -30,10 +30,11 @@ host_tags: {}
 ```
 
 3. **配置 Git Hooks**：在仓库根目录运行 `bun <skill-dir>/scripts/install-hooks.ts`，
-   将当前仓库的 `core.hooksPath` 指向 skill 的 `scripts/hooks/` 目录，并运行 `bun <skill-dir>/scripts/lint.ts --all` 确认基线通过
+   将当前仓库的 `core.hooksPath` 指向 skill 的 `scripts/hooks/` 目录，
+   并运行 `bun <skill-dir>/scripts/lint.ts --all` 确认基线通过
 
 
-## 二、写入仓库级 `AGENTS.md`
+## 写入仓库级 `AGENTS.md`
 
 仓库根目录的 `AGENTS.md` 负责两件事：引导 Agent 遵循 `patchouli-go` 协作规范，以及声明本仓库的环境信息。
 写入时应包含以下内容：
@@ -53,7 +54,7 @@ host_tags: {}
    - 提交前确保通过 `lint.ts`，不跳过 git hooks
 
 
-## 三、写入仓库级 `README.md`
+## 写入仓库级 `README.md`
 
 面向人类读者的仓库说明，应简明交代：
 
@@ -62,7 +63,7 @@ host_tags: {}
 3. 新设备接入步骤 (克隆仓库后运行 `install-hooks.ts` 与 `lint.ts --all` 核对本地环境路径是否齐备)
 
 
-## 四、配置全局 `AGENTS.md` / `CLAUDE.md` 入口
+## 配置全局 `AGENTS.md` / `CLAUDE.md` 入口
 
 全局入口遵循**分层索引与渐进式披露 (Progressive Disclosure)**，写入两类内容：
 

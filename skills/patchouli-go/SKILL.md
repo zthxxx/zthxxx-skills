@@ -1,13 +1,13 @@
 ---
 name: patchouli-go
-description: 跨项目、跨设备、多 Agent 与人协作的知识经验在仓库如何管理的协作规范；管理维护仓库的规则 rules、经验 lessons、设备差异 hosts、讨论板 board 与分层索引渐进式披露索引
+description: "跨项目与跨设备知识仓库的目录分类、协作规范、setup 流程与 lint 守卫。管理或接入知识仓库的规则 (rules/)、经验 (lessons/)、讨论板 (board/)、设备差异 (hosts/) 与分层索引渐进式披露时使用"
 ---
 
 # patchouli-go：跨项目知识仓库协作规范
 
-> 本 skill 制定一套与具体环境解耦的知识仓库分类、协作与质量守卫规范。
+> 本 skill 制定一套与具体环境解耦的知识仓库分类、协作与质量守卫规范；
 > 具体仓库名称、存放地址、设备列表与多仓引用关系不在本 skill 中定义，而写在各仓库与全局的 `AGENTS.md` 中；
-> 首次接入知识仓库或配置全局入口时，先读 [references/setup.md](references/setup.md)
+> 首次接入知识仓库或配置全局入口时，读 [references/setup.md](references/setup.md)
 
 
 ## 核心原则：Single Source of Truth 与渐进式披露
@@ -97,7 +97,8 @@ skill 安装目录与锁文件、`adr/`、`scripts/` 等与知识协作本身无
 
 ## 设备分层 (`hosts/`)
 
-- **三层读取顺序**：顶层 `INDEX.md` → 本机所属 `hosts/<tag>/` 下的 `INDEX.md` → 本机 `hosts/<hostname -s>/` 下的 `INDEX.md`
+- **三层读取顺序**：顶层 `INDEX.md` → 本机所属 `hosts/<tag>/` 下的 `INDEX.md` →
+  本机 `hosts/<hostname -s>/` 下的 `INDEX.md`
 - **增量优先、不放副本**：同一主题在设备间有局部差异时，共同部分留顶层，tag 或单机目录只写差异增量，避免多份说法冲突
 - **设备目录不设 `board/`**：讨论板按事项组织，跨设备共用同一个 thread
 - **路径写法**：仓库内引用一律用相对路径，引用仓库外路径统一用 `~/` 开头，禁止出现包含用户名的绝对路径
@@ -110,7 +111,8 @@ skill 安装目录与锁文件、`adr/`、`scripts/` 等与知识协作本身无
 
 - `forbidden_names`：本仓库严禁出现的名称列表 (例如子仓库禁止反向引用主仓库名)
 - `extra_secret_patterns`：本仓库追加的敏感令牌正则 (`{ name, pattern }`)，通用私钥与云平台密钥已内置在 lint 中
-- `host_tags`：声明每个设备分组 `<tag>` 的匹配条件 (`hostnames`、`hostname_patterns`、`os`)，供 lint 判断本机归属哪些 `hosts/<tag>/`
+- `host_tags`：声明每个设备分组 `<tag>` 的匹配条件 (`hostnames`、`hostname_patterns`、`os`)，
+  供 lint 判断本机归属哪些 `hosts/<tag>/`
 
 
 ## 质量守卫 (Lint) 与多 Agent 并发
@@ -121,8 +123,10 @@ skill 安装目录与锁文件、`adr/`、`scripts/` 等与知识协作本身无
   1. 正文相对链接与 `#anchor` 指向有效 (跳过代码块、inline code 说明路径及 `<...>` 占位)
   2. `rules/` 与 `lessons/` (含 `hosts/` 下目录) 的所有文档均被所属 `INDEX.md` 链接
   3. 全文 (含代码块) 无绝对路径 (`/Users/<user>/`、`/home/<user>/`、`/root/` 与 `/` 开头仓内链接)
-  4. `~/` 环境路径存在性：顶层在每台设备校验，缺失即报错提醒建齐环境；`hosts/<tag>/` 仅在匹配该 tag 的设备校验；`hosts/<hostname>/` 仅在本机校验 (含 `<...>` 或 `*` 占位的跳过)
+  4. `~/` 环境路径存在性：顶层在每台设备校验，缺失即报错提醒建齐环境；
+     `hosts/<tag>/` 仅在匹配该 tag 的设备校验；`hosts/<hostname>/` 仅在本机校验 (含 `<...>` 或 `*` 占位的跳过)
   5. 全文无 `patchouli.yaml` 配置的 `forbidden_names` 与密钥令牌
-- **来源追溯 Trailer**：`prepare-commit-msg` hook 自动追加 `Host: <hostname>` 及检测到的 `Agent-Session: <agent>/<id>` (人工提交不追加)
+- **来源追溯 Trailer**：`prepare-commit-msg` hook 自动追加 `Host: <hostname>`
+  及检测到的 `Agent-Session: <agent>/<id>` (人工提交不追加)
 - **同机多 Agent 并发写入**：主 clone 仅作快进同步与稳定供读；写入方在临时 git worktree 中完成同步、修改、提交与推送，避免互相覆盖工作区或静默覆盖拉取内容
 - **跨设备冲突**：合并遇到冲突时由 Agent 读懂双方意图自主合成，保留双方结论与署名

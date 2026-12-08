@@ -1,16 +1,12 @@
 # yaml-language-server: $schema=./.agents/skills/patchouli-go/references/patchouli-go.schema.json
 # 若 skill 安装在其他路径或希望指向公开 Schema，可将上方路径改为实际路径或 raw GitHub URL
 #
-# 本配置文件仅在需要声明 host_tags 或额外 ignore_paths 时创建；
-# 若仓库无需这两项配置，可直接省略整个 patchouli-go.yaml 文件 (存在但留空时 lint 会报错)
+# 本配置文件仅在启用 hosts/<tag>/ 并需要声明设备分组 (host_tags) 时创建；
+# 若仓库不需要按设备类别分组，可直接省略整个 patchouli-go.yaml 文件 (存在但留空时 lint 会报错)
 
 host_tags:
   # 示例：将所有 Linux devbox 归入 hosts/devbox-common/
   example-group:
-    description: 同类设备共用配置示例 (请按实际设备分组修改或删除)
+    description: 同类设备共用配置示例 (请按实际设备分组修改)
     os:
       - linux
-
-# 额外忽略 lint 检查的仓库相对路径前缀 (默认已忽略 .git/、.agents/、.claude/、node_modules/)，不需要则省略
-# ignore_paths:
-#   - drafts/

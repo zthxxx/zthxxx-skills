@@ -95,17 +95,16 @@ description: 跨项目、跨设备、多 Agent 协同、Agent 与人协作的知
 ## 配置文件 `patchouli-go.yaml` (按需创建)
 
 仓库目录结构 (`rules/`、`lessons/`、`board/`、`hosts/`) 均由本 skill 固定约定，无需在配置里重复声明。
-`patchouli-go.yaml` **仅在需要声明 `host_tags` 或额外 `ignore_paths` 时创建**；若本仓库不需要这两项，可省略该文件。
+`patchouli-go.yaml` **仅在启用 `hosts/<tag>/` 并需要声明 `host_tags` 时创建**；若本仓库不需要按设备类别分组，可省略该文件。
 一旦存在该文件，不得留空或写空字段，模板见 [patchouli-go.template.yaml](references/patchouli-go.template.yaml)
 (可运行 `bun <skill-dir>/scripts/init-config.ts` 生成)，
 首行应通过 `# yaml-language-server: $schema=...` 指向 [patchouli-go.schema.json](references/patchouli-go.schema.json) 以启用校验与补全
   (或对应公开 raw Schema URL)
 
-可配置字段 (至少配置一项有效内容，不用即省略)：
+配置字段：
 
-- `host_tags`：启用 `hosts/` 且需要设备分组 `<tag>` 时声明匹配条件 (`hostnames`、`hostname_patterns`、`os`)，
+- `host_tags`：声明每个设备分组 `<tag>` 的匹配条件 (`hostnames`、`hostname_patterns`、`os`)，
   供 lint 判断本机归属哪些 `hosts/<tag>/`
-- `ignore_paths`：额外忽略 lint 检查的仓库相对路径前缀
 
 
 ## 核心原则：Single Source of Truth 与渐进式披露
@@ -134,7 +133,7 @@ description: 跨项目、跨设备、多 Agent 协同、Agent 与人协作的知
 - **运行方式**：`bun <skill-dir>/scripts/lint.ts` (默认检查暂存区 `--staged`，全量检查加 `--all`)；
   安装 git hooks 运行 `bun <skill-dir>/scripts/install-hooks.ts`
 - **阻断检查项** (只有错误、没有警告；只拦暂存区本次引入的问题；密钥与禁词等通用安全/拼写检查交由 `gitleaks`、`cspell` 等专门工具处理)：
-  1. 若存在 `patchouli-go.yaml`，必须非空、顶部带 `$schema` 指向，且包含至少一项有效配置 (`host_tags` 或 `ignore_paths`)
+  1. 若存在 `patchouli-go.yaml`，必须非空、顶部带 `$schema` 指向，且包含非空的 `host_tags` 配置
   2. 正文相对链接与 `#anchor` 指向有效 (跳过代码块、inline code 说明路径及 `<...>` 占位)
   3. `rules/` 与 `lessons/` (含 `hosts/` 下目录) 的所有文档均被所属 `INDEX.md` 链接
   4. 全文 (含代码块) 无绝对路径 (`/Users/<user>/`、`/home/<user>/`、`/root/` 与 `/` 开头仓内链接)

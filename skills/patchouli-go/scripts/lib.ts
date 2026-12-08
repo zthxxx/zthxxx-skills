@@ -26,7 +26,6 @@ export interface HostTagRule {
 
 export interface PatchouliConfig {
   host_tags: Record<string, HostTagRule>
-  ignore_paths: string[]
 }
 
 export interface DeviceContext {
@@ -149,7 +148,6 @@ export const DEFAULT_IGNORE_PREFIXES = [
 
 export const DEFAULT_CONFIG: PatchouliConfig = {
   host_tags: {},
-  ignore_paths: [],
 }
 
 // ---- 路径与配置工具 ----
@@ -158,9 +156,9 @@ export function toPosixPath(p: string): string {
   return p.split(path.sep).join('/')
 }
 
-export function isIgnoredPath(relPath: string, extraIgnores: readonly string[] = []): boolean {
+export function isIgnoredPath(relPath: string): boolean {
   const normalized = toPosixPath(relPath).replace(LEADING_DOT_SLASH_RE, '')
-  for (const prefix of [...DEFAULT_IGNORE_PREFIXES, ...extraIgnores]) {
+  for (const prefix of DEFAULT_IGNORE_PREFIXES) {
     const cleanPrefix = toPosixPath(prefix).replace(LEADING_DOT_SLASH_RE, '')
     const withSlash = cleanPrefix.endsWith('/') ? cleanPrefix : `${cleanPrefix}/`
     if (normalized === cleanPrefix.replace(TRAILING_SLASH_RE, '') || normalized.startsWith(withSlash)) {
@@ -172,7 +170,7 @@ export function isIgnoredPath(relPath: string, extraIgnores: readonly string[] =
 
 export function parsePatchouliYaml(raw: string): { config: PatchouliConfig, errors: ConfigValidationError[] } {
   const errors: ConfigValidationError[] = []
-  const emptyFix = `若本仓库需要设备分组或忽略路径，请填写非空的 host_tags / ignore_paths；若不需要则直接删除 ${CONFIG_FILENAME}`
+  const emptyFix = `若本仓库需要设备分组，请填写非空的 host_tags；若不需要则直接删除 ${CONFIG_FILENAME}`
 
   if (raw.trim().length === 0) {
     errors.push({
@@ -211,76 +209,48 @@ export function parsePatchouliYaml(raw: string): { config: PatchouliConfig, erro
     }
 
     const obj = parsed as Record<string, unknown>
-    const allowedKeys = new Set(['host_tags', 'ignore_paths'])
     for (const key of Object.keys(obj)) {
-      if (!allowedKeys.has(key)) {
+      if (key !== 'host_tags') {
         errors.push({
           rule: 'invalid-config',
           message: `${CONFIG_FILENAME} 包含未定义的配置项 "${key}"`,
-          fix: '仅允许配置 host_tags 与 ignore_paths，参照 patchouli-go.schema.json 移除多余字段',
+          fix: '目前仅支持配置 host_tags，参照 patchouli-go.schema.json 移除多余字段',
         })
-      }
-    }
-
-    let ignore_paths: string[] = []
-    if (obj.ignore_paths !== undefined) {
-      if (!Array.isArray(obj.ignore_paths) || obj.ignore_paths.length === 0) {
-        errors.push({
-          rule: 'invalid-config',
-          message: `${CONFIG_FILENAME} 的 "ignore_paths" 必须是非空字符串数组 (不用时直接省略)`,
-          fix: '填入至少一个路径前缀，或删除空的 ignore_paths 字段',
-        })
-      }
-      else {
-        ignore_paths = obj.ignore_paths.filter((v): v is string => typeof v === 'string' && v.length > 0)
       }
     }
 
     const host_tags: Record<string, HostTagRule> = {}
-    if (obj.host_tags !== undefined) {
-      if (
-        typeof obj.host_tags !== 'object'
-        || obj.host_tags === null
-        || Array.isArray(obj.host_tags)
-        || Object.keys(obj.host_tags).length === 0
-      ) {
-        errors.push({
-          rule: 'invalid-config',
-          message: `${CONFIG_FILENAME} 的 "host_tags" 必须是非空映射对象 (不用时直接省略)`,
-          fix: '填入至少一个设备分组 tag 规则，或删除空的 host_tags 字段',
-        })
-      }
-      else {
-        for (const [tag, rule] of Object.entries(obj.host_tags as Record<string, unknown>)) {
-          if (typeof rule === 'object' && rule !== null && !Array.isArray(rule)) {
-            const r = rule as Record<string, unknown>
-            host_tags[tag] = {
-              description: typeof r.description === 'string' ? r.description : undefined,
-              hostnames: Array.isArray(r.hostnames) ? r.hostnames.filter((x): x is string => typeof x === 'string') : undefined,
-              hostname_patterns: Array.isArray(r.hostname_patterns)
-                ? r.hostname_patterns.filter((x): x is string => typeof x === 'string')
-                : undefined,
-              os: Array.isArray(r.os)
-                ? r.os.filter((x): x is 'darwin' | 'linux' | 'win32' => x === 'darwin' || x === 'linux' || x === 'win32')
-                : undefined,
-            }
+    if (
+      typeof obj.host_tags !== 'object'
+      || obj.host_tags === null
+      || Array.isArray(obj.host_tags)
+      || Object.keys(obj.host_tags).length === 0
+    ) {
+      errors.push({
+        rule: 'invalid-config',
+        message: `${CONFIG_FILENAME} 缺少非空映射字段 "host_tags"`,
+        fix: emptyFix,
+      })
+    }
+    else {
+      for (const [tag, rule] of Object.entries(obj.host_tags as Record<string, unknown>)) {
+        if (typeof rule === 'object' && rule !== null && !Array.isArray(rule)) {
+          const r = rule as Record<string, unknown>
+          host_tags[tag] = {
+            description: typeof r.description === 'string' ? r.description : undefined,
+            hostnames: Array.isArray(r.hostnames) ? r.hostnames.filter((x): x is string => typeof x === 'string') : undefined,
+            hostname_patterns: Array.isArray(r.hostname_patterns)
+              ? r.hostname_patterns.filter((x): x is string => typeof x === 'string')
+              : undefined,
+            os: Array.isArray(r.os)
+              ? r.os.filter((x): x is 'darwin' | 'linux' | 'win32' => x === 'darwin' || x === 'linux' || x === 'win32')
+              : undefined,
           }
         }
       }
     }
 
-    if (Object.keys(host_tags).length === 0 && ignore_paths.length === 0 && errors.length === 0) {
-      errors.push({
-        rule: 'invalid-config',
-        message: `${CONFIG_FILENAME} 未包含任何有效配置项`,
-        fix: emptyFix,
-      })
-    }
-
-    return {
-      config: { host_tags, ignore_paths },
-      errors,
-    }
+    return { config: { host_tags }, errors }
   }
   catch (err) {
     errors.push({
@@ -295,7 +265,7 @@ export function parsePatchouliYaml(raw: string): { config: PatchouliConfig, erro
 export function loadConfigFromSnapshot(snapshot: RepoSnapshot): { config: PatchouliConfig, errors: ConfigValidationError[] } {
   const raw = snapshot.files.get('patchouli-go.yaml') ?? snapshot.files.get('patchouli-go.yml')
   if (raw === undefined) {
-    // 无 host_tags / ignore_paths 需求时，允许省略 patchouli-go.yaml
+    // 无 host_tags 需求时，允许省略 patchouli-go.yaml
     return { config: DEFAULT_CONFIG, errors: [] }
   }
   return parsePatchouliYaml(raw)
@@ -448,18 +418,18 @@ export function parseMarkdown(content: string): MarkdownParseResult {
 
 // ---- 仓库快照加载 ----
 
-function walkDirectory(rootDir: string, currentDir: string, out: Map<string, string>, extraIgnores: readonly string[]): void {
+function walkDirectory(rootDir: string, currentDir: string, out: Map<string, string>): void {
   if (!fs.existsSync(currentDir)) {
     return
   }
   for (const entry of fs.readdirSync(currentDir, { withFileTypes: true })) {
     const fullPath = path.join(currentDir, entry.name)
     const relPath = toPosixPath(path.relative(rootDir, fullPath))
-    if (isIgnoredPath(relPath, extraIgnores)) {
+    if (isIgnoredPath(relPath)) {
       continue
     }
     if (entry.isDirectory()) {
-      walkDirectory(rootDir, fullPath, out, extraIgnores)
+      walkDirectory(rootDir, fullPath, out)
     }
     else if (entry.isFile()) {
       try {
@@ -478,7 +448,7 @@ export async function loadRepoSnapshot(repoRoot: string, mode: LintMode): Promis
   const deleted = new Set<string>()
 
   if (mode === 'all' || mode === 'post-rewrite') {
-    walkDirectory(repoRoot, repoRoot, files, [])
+    walkDirectory(repoRoot, repoRoot, files)
     for (const file of files.keys()) {
       targets.add(file)
     }
@@ -638,7 +608,7 @@ export function runLint(options: {
 
   const parsedMap = new Map<string, MarkdownParseResult>()
   for (const [relPath, content] of snapshot.files.entries()) {
-    if (isIgnoredPath(relPath, config.ignore_paths)) {
+    if (isIgnoredPath(relPath)) {
       continue
     }
     if (relPath.endsWith('.md')) {
@@ -646,7 +616,7 @@ export function runLint(options: {
     }
   }
 
-  const checkedTargets = [...snapshot.targets].filter(f => !isIgnoredPath(f, config.ignore_paths))
+  const checkedTargets = [...snapshot.targets].filter(f => !isIgnoredPath(f))
   for (const relPath of checkedTargets) {
     const content = snapshot.files.get(relPath)
     if (content === undefined) {
@@ -693,7 +663,7 @@ export function runLint(options: {
         }
 
         const { targetPath, anchor } = resolveRelativeLinkTarget(relPath, target)
-        const targetIsIgnored = isIgnoredPath(targetPath, config.ignore_paths)
+        const targetIsIgnored = isIgnoredPath(targetPath)
         const targetExists = snapshot.files.has(targetPath)
           || directoryExistsInSnapshot(snapshot, targetPath)
           || (targetIsIgnored && repoRoot !== undefined && pathExists(path.join(repoRoot, targetPath)))
@@ -788,7 +758,7 @@ export function runLint(options: {
     }
 
     for (const relPath of snapshot.files.keys()) {
-      if (isIgnoredPath(relPath, config.ignore_paths)) {
+      if (isIgnoredPath(relPath)) {
         continue
       }
       const owner = resolveOwningIndex(relPath)

@@ -81,7 +81,7 @@ function makeDevice(overrides: Partial<DeviceContext> = {}): DeviceContext {
 }
 
 describe('patchouli-go.yaml 解析、非空校验、模板与设备 tag 匹配', () => {
-  test('无配置文件时允许默认通过；有配置文件时完整解析 host_tags 与 ignore_paths', () => {
+  test('无配置文件时允许默认通过；有配置文件时完整解析 host_tags', () => {
     const noCfg = loadConfigFromSnapshot(makeSnapshot({ 'README.md': '# Simple\n' }))
     expect(noCfg.errors).toEqual([])
     expect(noCfg.config).toEqual(DEFAULT_CONFIG)
@@ -94,24 +94,20 @@ describe('patchouli-go.yaml 解析、非空校验、模板与设备 tag 匹配',
       '    hostname_patterns: ["^dev-node-"]',
       '  mac-work:',
       '    hostnames: [workstation-a, workstation-b]',
-      'ignore_paths:',
-      '  - drafts/',
     ].join('\n')
 
     const { config, errors } = parsePatchouliYaml(yaml)
     expect(errors).toEqual([])
-    expect(config.ignore_paths).toEqual(['drafts/'])
     expect(resolveDeviceTags(config, { hostname: 'dev-node-01', platform: 'linux' })).toEqual(['devbox-common'])
     expect(resolveDeviceTags(config, { hostname: 'workstation-a', platform: 'darwin' })).toEqual(['mac-work'])
     expect(resolveDeviceTags(config, { hostname: 'other-linux', platform: 'linux' })).toEqual([])
   })
 
-  test('空文件、仅注释、缺 $schema、空字段占位或未定义字段均返回 invalid-config', () => {
+  test('空文件、仅注释、缺 $schema、空 host_tags 或未定义字段均返回 invalid-config', () => {
     expect(parsePatchouliYaml('').errors.length).toBeGreaterThan(0)
     expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\n# only comments\n').errors.length).toBeGreaterThan(0)
     expect(parsePatchouliYaml('host_tags:\n  a: { os: [linux] }\n').errors.some(e => e.message.includes('$schema'))).toBe(true)
     expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nhost_tags: {}\n').errors.length).toBeGreaterThan(0)
-    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nignore_paths: []\n').errors.length).toBeGreaterThan(0)
     expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nunknown_key: true\n').errors.some(e => e.message.includes('unknown_key'))).toBe(true)
     expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nhost_tags: [unclosed').errors.length).toBeGreaterThan(0)
   })

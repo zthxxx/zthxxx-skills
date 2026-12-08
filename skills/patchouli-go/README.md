@@ -1,6 +1,13 @@
 # patchouli-go
 
-跨项目、跨设备知识经验仓库的目录分类、协作规范、`setup` 流程与 Bun TypeScript lint / git hooks 套件
+跨项目、跨设备、多 Agent 与人协作的知识经验仓库目录分类、协作规范、`setup` 流程与 Bun TypeScript lint / git hooks 套件
+
+适用三类场景：
+
+- **配置接入 (`/patchouli-go setup`)**：按 [references/setup.md](references/setup.md) 初始化目录、生成 `patchouli-go.yaml` 并写入仓库级与全局 `AGENTS.md` / `README.md`
+- **消费与维护**：直接读 [SKILL.md](SKILL.md) 了解分区、分层索引渐进式披露、区域编辑并发与 SSOT 引用规范
+
+配套文件：
 
 - 核心规范：[SKILL.md](SKILL.md)
 - 仓库与全局入口接入流程：[references/setup.md](references/setup.md)

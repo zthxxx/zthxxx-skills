@@ -51,7 +51,7 @@ function parseArgs(argv: readonly string[]): CliArgs {
 const parsed = parseArgs(process.argv.slice(2))
 if (parsed.help) {
   console.log([
-    'patchouli-go lint: 知识仓库质量守卫',
+    'patchouli-go lint: 知识经验仓库质量守卫',
     '',
     '用法:',
     '  bun lint.ts [--staged | --all | --post-rewrite] [--repo <dir>] [--hostname <name>]',
@@ -60,7 +60,7 @@ if (parsed.help) {
     '  --staged        仅检查暂存区改动文件 (默认，用于 pre-commit / pre-merge-commit)',
     '  --all           全量检查仓库内所有文件',
     '  --post-rewrite  rebase 后全量检查并报告 (提示修复，不阻断已完成操作)',
-    '  --repo <dir>    指定知识仓库根目录 (默认取当前 git 顶层目录)',
+    '  --repo <dir>    指定知识经验仓库根目录 (默认取当前 git 顶层目录)',
     '  --hostname <h>  覆盖检测到的本机 hostname -s',
   ].join('\n'))
   process.exit(0)

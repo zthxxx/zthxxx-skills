@@ -37,7 +37,7 @@ Agent 与人在仓库里协作的 session 规范：一件事项一个 `sessions/
 
 ### [patchouli-go](./skills/patchouli-go/)
 
-跨项目、跨设备知识仓库的目录分类、协作规范、`setup` 流程与 Bun TypeScript lint / git hooks 套件：按 `rules/`、`lessons/`、`board/` 与可选 `hosts/<tag|hostname>/` 分区，采用分层索引渐进式披露 (Progressive Disclosure) 与 Single Source of Truth 原则，支持 `patchouli.yaml` + JSON Schema 差异配置与来源追溯 commit trailer
+跨项目、跨设备知识经验仓库的目录分类、协作规范、`setup` 流程与 Bun TypeScript lint / git hooks 套件：按 `rules/`、`lessons/`、`board/` 与可选 `hosts/<tag|hostname>/` 分区，采用分层索引渐进式披露 (Progressive Disclosure) 与 Single Source of Truth 原则，支持 `patchouli-go.yaml` + JSON Schema 差异配置与来源追溯 commit trailer
 
 
 ## Development

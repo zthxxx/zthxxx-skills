@@ -2,10 +2,10 @@
 /**
  * patchouli-go git hooks 安装入口
  *
- * 需求：将当前知识仓库的 git core.hooksPath 指向本 skill 随附的 scripts/hooks/ 目录，
+ * 需求：将当前知识经验仓库的 git core.hooksPath 指向本 skill 随附的 scripts/hooks/ 目录，
  *   确保提交前、合并前、写提交信息与 rebase 后自动触发 lint 与 trailer 注入
  *
- * 用法：在知识仓库根目录运行 bun <skill-dir>/scripts/install-hooks.ts
+ * 用法：在知识经验仓库根目录运行 bun <skill-dir>/scripts/install-hooks.ts
  */
 
 import fs from 'node:fs'

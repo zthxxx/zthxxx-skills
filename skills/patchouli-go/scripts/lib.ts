@@ -39,14 +39,21 @@ export interface DeviceContext {
 }
 
 export type LintRuleId
-  = | 'broken-link'
+  = | 'missing-config'
+    | 'invalid-config'
+    | 'broken-link'
     | 'broken-anchor'
     | 'missing-index-entry'
     | 'absolute-path'
     | 'missing-home-path'
     | 'forbidden-name'
     | 'secret-detected'
-    | 'invalid-config'
+
+export interface ConfigValidationError {
+  rule: 'missing-config' | 'invalid-config'
+  message: string
+  fix: string
+}
 
 export interface LintIssue {
   file: string
@@ -133,6 +140,10 @@ const ABS_USER_PATH_RE = /(?:^|[\s`("'@=:,])(\/(?:Users|home)\/[\w.-]+\/|\/root\
 const HOST_TRAILER_RE = /^Host:\s+\S+/m
 const AGENT_TRAILER_RE = /^Agent-Session:\s+\S+/m
 const TRAILER_LINE_RE = /^[a-z][a-z0-9-]+:\s+\S+/i
+const YAML_SCHEMA_COMMENT_RE = /^#\s*yaml-language-server:\s*\$schema=\S+/m
+
+export const CONFIG_FILENAME = 'patchouli-go.yaml'
+export const CONFIG_FILENAMES = ['patchouli-go.yaml', 'patchouli-go.yml'] as const
 
 export const DEFAULT_IGNORE_PREFIXES = [
   '.git/',
@@ -194,16 +205,74 @@ export function isIgnoredPath(relPath: string, extraIgnores: readonly string[] =
   return false
 }
 
-export function parsePatchouliYaml(raw: string): { config: PatchouliConfig, error?: string } {
+export function parsePatchouliYaml(raw: string): { config: PatchouliConfig, errors: ConfigValidationError[] } {
+  const errors: ConfigValidationError[] = []
+  const templateFix = '运行 bun <skill-dir>/scripts/init-config.ts 或参照 references/patchouli-go.template.yaml 补全必填字段与顶部 $schema 声明'
+
+  if (raw.trim().length === 0) {
+    errors.push({
+      rule: 'invalid-config',
+      message: `${CONFIG_FILENAME} 不能为空文件`,
+      fix: templateFix,
+    })
+    return { config: DEFAULT_CONFIG, errors }
+  }
+
+  if (!YAML_SCHEMA_COMMENT_RE.test(raw)) {
+    errors.push({
+      rule: 'invalid-config',
+      message: `${CONFIG_FILENAME} 顶部缺少 "# yaml-language-server: $schema=..." 声明`,
+      fix: '在文件首行添加指向 patchouli-go.schema.json 的 $schema 注释',
+    })
+  }
+
   try {
     const parsed = Bun.YAML.parse(raw)
     if (parsed === null || parsed === undefined) {
-      return { config: { ...DEFAULT_CONFIG, host_tags: {}, forbidden_names: [], extra_secret_patterns: [], ignore_paths: [] } }
+      errors.push({
+        rule: 'invalid-config',
+        message: `${CONFIG_FILENAME} 未包含有效配置字段 (不能仅保留空内容或注释)`,
+        fix: templateFix,
+      })
+      return { config: DEFAULT_CONFIG, errors }
     }
     if (typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { config: DEFAULT_CONFIG, error: 'patchouli.yaml 顶层必须是 YAML 映射对象' }
+      errors.push({
+        rule: 'invalid-config',
+        message: `${CONFIG_FILENAME} 顶层必须是 YAML 映射对象`,
+        fix: templateFix,
+      })
+      return { config: DEFAULT_CONFIG, errors }
     }
     const obj = parsed as Record<string, unknown>
+
+    if (!('forbidden_names' in obj) || !Array.isArray(obj.forbidden_names)) {
+      errors.push({
+        rule: 'invalid-config',
+        message: `${CONFIG_FILENAME} 缺少必填数组字段 "forbidden_names" (无禁止项时写 [])`,
+        fix: '添加 forbidden_names: [] 或填写禁止词列表',
+      })
+    }
+    if (!('extra_secret_patterns' in obj) || !Array.isArray(obj.extra_secret_patterns)) {
+      errors.push({
+        rule: 'invalid-config',
+        message: `${CONFIG_FILENAME} 缺少必填数组字段 "extra_secret_patterns" (无追加时写 [])`,
+        fix: '添加 extra_secret_patterns: [] 或填写密钥正则列表',
+      })
+    }
+    if (
+      !('host_tags' in obj)
+      || typeof obj.host_tags !== 'object'
+      || obj.host_tags === null
+      || Array.isArray(obj.host_tags)
+    ) {
+      errors.push({
+        rule: 'invalid-config',
+        message: `${CONFIG_FILENAME} 缺少必填映射字段 "host_tags" (无设备分组时写 {})`,
+        fix: '添加 host_tags: {} 或填写设备分组规则',
+      })
+    }
+
     const forbidden_names = Array.isArray(obj.forbidden_names)
       ? obj.forbidden_names.filter((v): v is string => typeof v === 'string' && v.length > 0)
       : []
@@ -244,20 +313,30 @@ export function parsePatchouliYaml(raw: string): { config: PatchouliConfig, erro
         host_tags,
         ignore_paths,
       },
+      errors,
     }
   }
   catch (err) {
-    return {
-      config: DEFAULT_CONFIG,
-      error: `patchouli.yaml 解析失败: ${err instanceof Error ? err.message : String(err)}`,
-    }
+    errors.push({
+      rule: 'invalid-config',
+      message: `${CONFIG_FILENAME} 解析失败: ${err instanceof Error ? err.message : String(err)}`,
+      fix: '修正 YAML 语法并参照 patchouli-go.schema.json 检查字段类型',
+    })
+    return { config: DEFAULT_CONFIG, errors }
   }
 }
 
-export function loadConfigFromSnapshot(snapshot: RepoSnapshot): { config: PatchouliConfig, error?: string } {
-  const raw = snapshot.files.get('patchouli.yaml') ?? snapshot.files.get('patchouli.yml')
+export function loadConfigFromSnapshot(snapshot: RepoSnapshot): { config: PatchouliConfig, errors: ConfigValidationError[] } {
+  const raw = snapshot.files.get('patchouli-go.yaml') ?? snapshot.files.get('patchouli-go.yml')
   if (raw === undefined) {
-    return { config: DEFAULT_CONFIG }
+    return {
+      config: DEFAULT_CONFIG,
+      errors: [{
+        rule: 'missing-config',
+        message: `仓库根目录缺少必填配置文件 "${CONFIG_FILENAME}"`,
+        fix: '运行 bun <skill-dir>/scripts/init-config.ts 从模板生成 patchouli-go.yaml 并暂存',
+      }],
+    }
   }
   return parsePatchouliYaml(raw)
 }
@@ -561,7 +640,7 @@ export function resolveRelativeLinkTarget(fromFile: string, rawTarget: string): 
 
 function isConfigFile(relPath: string): boolean {
   const posix = toPosixPath(relPath)
-  return posix === 'patchouli.yaml' || posix === 'patchouli.yml'
+  return posix === 'patchouli-go.yaml' || posix === 'patchouli-go.yml'
 }
 
 function directoryExistsInSnapshot(snapshot: RepoSnapshot, dirPath: string): boolean {
@@ -583,21 +662,23 @@ export function runLint(options: {
   config: PatchouliConfig
   device: DeviceContext
   repoRoot?: string
-  configError?: string
+  configErrors?: ConfigValidationError[]
 }): LintResult {
-  const { snapshot, config, device, repoRoot, configError } = options
+  const { snapshot, config, device, repoRoot, configErrors } = options
   const issues: LintIssue[] = []
   const pathExists = device.pathExists ?? (absPath => fs.existsSync(absPath))
   const activeTags = resolveDeviceTags(config, device)
 
-  if (configError) {
-    issues.push({
-      file: 'patchouli.yaml',
-      line: 1,
-      rule: 'invalid-config',
-      message: configError,
-      fix: '修正 patchouli.yaml 的 YAML 语法并参照 patchouli.schema.json 检查字段类型',
-    })
+  if (configErrors && configErrors.length > 0) {
+    for (const err of configErrors) {
+      issues.push({
+        file: CONFIG_FILENAME,
+        line: 1,
+        rule: err.rule,
+        message: err.message,
+        fix: err.fix,
+      })
+    }
   }
 
   const parsedMap = new Map<string, MarkdownParseResult>()
@@ -617,7 +698,7 @@ export function runLint(options: {
     }
     catch (err) {
       issues.push({
-        file: 'patchouli.yaml',
+        file: CONFIG_FILENAME,
         line: 1,
         rule: 'invalid-config',
         message: `extra_secret_patterns.${item.name} 正则无效: ${err instanceof Error ? err.message : String(err)}`,
@@ -835,13 +916,13 @@ export function runLint(options: {
 export async function lintRepository(options: LintOptions): Promise<LintResult> {
   const snapshot = options.snapshot ?? await loadRepoSnapshot(options.repoRoot, options.mode)
   const loaded = options.config
-    ? { config: options.config }
+    ? { config: options.config, errors: [] as ConfigValidationError[] }
     : loadConfigFromSnapshot(snapshot)
   const device = options.device ?? defaultDeviceContext()
   return runLint({
     snapshot,
     config: loaded.config,
-    configError: loaded.error,
+    configErrors: loaded.errors,
     device,
     repoRoot: options.repoRoot,
   })

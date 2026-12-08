@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=./.agents/skills/patchouli-go/references/patchouli-go.schema.json
+# 若 skill 安装在其他路径或希望指向公开 Schema，可将上方路径改为实际路径或 raw GitHub URL
+
+# [必填] 本仓库全文禁止出现的名称 (如在受限子仓库中禁止反向引用主仓库名)；无禁止项时保留空列表 []
+forbidden_names: []
+
+# [必填] 本仓库追加的内部密钥/令牌正则 (通用私钥头、GitHub/AWS/OpenAI/Slack 令牌已内置)；无追加时保留空列表 []
+extra_secret_patterns: []
+#  - name: internal-token
+#    pattern: 'INTERNAL_TOKEN_[A-Za-z0-9]{24,}'
+
+# [必填] 设备分组 tag 匹配规则，供 lint 判断当前设备应校验哪些 hosts/<tag>/ 目录；无分组时保留空映射 {}
+host_tags: {}
+#  linux-devbox:
+#    description: Linux 开发机共用配置
+#    os:
+#      - linux
+#    hostname_patterns:
+#      - '^devbox-'
+
+# [可选] 额外忽略 lint 检查的仓库相对路径前缀 (默认已忽略 .git/、.agents/、.claude/、node_modules/)
+ignore_paths: []

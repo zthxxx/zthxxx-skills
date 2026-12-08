@@ -1,5 +1,5 @@
 /**
- * patchouli-go 核心库与 git hooks 单元测试
+ * patchouli-go 核心库、配置初始化与 git hooks 单元测试
  *
  * 与生产环境完全隔离：内存 RepoSnapshot + os.tmpdir() 临时仓库，经 DeviceContext / options 注入
  * 替换 hostname、platform、homeDir 与 pathExists，绝不使用 mock/spy。
@@ -14,9 +14,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { $ } from 'bun'
 import { afterEach, describe, expect, test } from 'bun:test'
+import { initConfigFile } from '../../skills/patchouli-go/scripts/init-config'
 import {
   appendCommitTrailers,
   DEFAULT_CONFIG,
+  lintRepository,
+  loadConfigFromSnapshot,
   parsePatchouliYaml,
   resolveDeviceTags,
   runLint,
@@ -77,10 +80,10 @@ function makeDevice(overrides: Partial<DeviceContext> = {}): DeviceContext {
   }
 }
 
-describe('patchouli.yaml 解析与设备 tag 匹配', () => {
-  test('合法 YAML 配置完整解析，含 host_tags 与 forbidden_names', () => {
+describe('patchouli-go.yaml 解析、必填校验、模板与设备 tag 匹配', () => {
+  test('合法 YAML 配置完整解析，含 $schema、host_tags 与 forbidden_names', () => {
     const yaml = [
-      '# yaml-language-server: $schema=./references/patchouli.schema.json',
+      '# yaml-language-server: $schema=./references/patchouli-go.schema.json',
       'forbidden_names:',
       '  - secret-personal-repo',
       'extra_secret_patterns:',
@@ -94,8 +97,8 @@ describe('patchouli.yaml 解析与设备 tag 匹配', () => {
       '    hostnames: [workstation-a, workstation-b]',
     ].join('\n')
 
-    const { config, error } = parsePatchouliYaml(yaml)
-    expect(error).toBeUndefined()
+    const { config, errors } = parsePatchouliYaml(yaml)
+    expect(errors).toEqual([])
     expect(config.forbidden_names).toEqual(['secret-personal-repo'])
     expect(config.extra_secret_patterns).toEqual([{ name: 'corp-key', pattern: 'CORP_[0-9]{8}' }])
     expect(resolveDeviceTags(config, { hostname: 'dev-node-01', platform: 'linux' })).toEqual(['devbox-common'])
@@ -103,14 +106,33 @@ describe('patchouli.yaml 解析与设备 tag 匹配', () => {
     expect(resolveDeviceTags(config, { hostname: 'other-linux', platform: 'linux' })).toEqual([])
   })
 
-  test('非法 YAML 返回 invalid-config 而不崩溃', () => {
-    const { error } = parsePatchouliYaml('forbidden_names: [unclosed')
-    expect(error).toBeDefined()
+  test('空文件、仅注释文件、缺 $schema 或缺必填字段均返回 invalid-config', () => {
+    expect(parsePatchouliYaml('').errors.length).toBeGreaterThan(0)
+    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\n# only comments\n').errors.length).toBeGreaterThan(0)
+    expect(parsePatchouliYaml('forbidden_names: []\nextra_secret_patterns: []\nhost_tags: {}\n').errors.some(e => e.message.includes('$schema'))).toBe(true)
+    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nforbidden_names: []\n').errors.length).toBe(2)
+    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nforbidden_names: [unclosed').errors.length).toBeGreaterThan(0)
+  })
+
+  test('仓库缺少 patchouli-go.yaml 触发 missing-config，内置模板与 init-config.ts 产出直接通过校验', async () => {
+    const emptyRepo = makeSnapshot({ 'README.md': '# Empty\n' })
+    const missing = loadConfigFromSnapshot(emptyRepo)
+    expect(missing.errors.map(e => e.rule)).toEqual(['missing-config'])
+
+    const templatePath = path.resolve(import.meta.dir, '../../skills/patchouli-go/references/patchouli-go.template.yaml')
+    const templateContent = fs.readFileSync(templatePath, 'utf8')
+    expect(parsePatchouliYaml(templateContent).errors).toEqual([])
+
+    const repoDir = makeTempDir('patchouli-init-cfg-')
+    const { targetPath } = initConfigFile({ repoRoot: repoDir })
+    expect(fs.existsSync(targetPath)).toBe(true)
+    const res = await lintRepository({ repoRoot: repoDir, mode: 'all', device: makeDevice() })
+    expect(res.issues).toEqual([])
   })
 })
 
 describe('Markdown 链接、锚点与索引可达性 (property-based)', () => {
-  test('随机生成的合法知识库结构全部零报错', () => {
+  test('随机生成的合法知识经验仓库结构全部零报错', () => {
     const rand = mulberry32(20261208)
     for (let trial = 0; trial < 20; trial++) {
       const ruleSlug = randomSlug(rand)
@@ -234,11 +256,9 @@ describe('绝对路径、~/ 环境路径作用域、禁止词与密钥守卫', (
       'hosts/workstation-b/rules/laptop.md': 'Other host path `~/.other-only`\n',
     })
 
-    // Mac 上：只报顶层 missing-top，不报 devbox-common 与 workstation-b
     const macRes = runLint({ snapshot, config, device: macDevice })
     expect(macRes.issues.map(i => `${i.file}:${i.rule}`)).toEqual(['rules/common.md:missing-home-path'])
 
-    // Linux devbox 上：报顶层 missing-top 与 hosts/devbox-common 的 ~/.devbox-only，不报 workstation-b
     const linuxRes = runLint({ snapshot, config, device: linuxDevice })
     expect(linuxRes.issues.map(i => `${i.file}:${i.rule}`)).toEqual([
       'hosts/devbox-common/rules/box.md:missing-home-path',
@@ -246,7 +266,7 @@ describe('绝对路径、~/ 环境路径作用域、禁止词与密钥守卫', (
     ])
   })
 
-  test('forbidden_names 与密钥在全文 (含代码块) 拦截，但跳过 patchouli.yaml 自身', () => {
+  test('forbidden_names 与密钥在全文 (含代码块) 拦截，但跳过 patchouli-go.yaml 自身', () => {
     const config: PatchouliConfig = {
       ...DEFAULT_CONFIG,
       forbidden_names: ['private-parent-repo'],
@@ -254,7 +274,15 @@ describe('绝对路径、~/ 环境路径作用域、禁止词与密钥守卫', (
     }
     const fakeGhToken = `ghp_${'a1B2c3D4e5'.repeat(4)}`
     const snapshot = makeSnapshot({
-      'patchouli.yaml': 'forbidden_names:\n  - private-parent-repo\nextra_secret_patterns:\n  - name: corp-tok\n    pattern: CORP_TOK_[0-9]{10}\n',
+      'patchouli-go.yaml': [
+        '# yaml-language-server: $schema=./schema.json',
+        'forbidden_names:',
+        '  - private-parent-repo',
+        'extra_secret_patterns:',
+        '  - name: corp-tok',
+        '    pattern: CORP_TOK_[0-9]{10}',
+        'host_tags: {}',
+      ].join('\n'),
       'README.md': [
         '```sh',
         'echo private-parent-repo',
@@ -303,25 +331,34 @@ describe('Commit Trailer 注入幂等性 (property-based)', () => {
 })
 
 describe('真实 git 仓库与 hooks 端到端验证', () => {
-  test('install-hooks 后，违规提交被 pre-commit 拦截，合规提交自动带 Host 与 Agent-Session trailer', async () => {
+  test('空 patchouli-go.yaml 与孤立规则均被 pre-commit 拦截；init-config 初始化后合规提交带 trailer', async () => {
     const repoDir = makeTempDir('patchouli-e2e-')
     const skillScriptsDir = path.resolve(import.meta.dir, '../../skills/patchouli-go/scripts')
 
     await $`git init -q`.cwd(repoDir).quiet()
     await $`git config user.name test-user`.cwd(repoDir).quiet()
     await $`git config user.email test@example.invalid`.cwd(repoDir).quiet()
-
     await $`bun ${path.join(skillScriptsDir, 'install-hooks.ts')}`.cwd(repoDir).quiet()
 
+    // 1. 空 patchouli-go.yaml 不允许提交
+    fs.writeFileSync(path.join(repoDir, 'patchouli-go.yaml'), '')
+    await $`git add patchouli-go.yaml`.cwd(repoDir).quiet()
+    const emptyCfgCommit = await $`git commit -m "chore: empty config"`.cwd(repoDir).nothrow().quiet()
+    expect(emptyCfgCommit.exitCode).not.toBe(0)
+    expect(emptyCfgCommit.stderr.toString()).toContain('invalid-config')
+
+    // 2. 用 init-config.ts 生成合法模板，但暂存一个未挂入 INDEX.md 的规则 → 仍应被拦截
+    await $`bun ${path.join(skillScriptsDir, 'init-config.ts')} --force`.cwd(repoDir).quiet()
     fs.mkdirSync(path.join(repoDir, 'rules'), { recursive: true })
     fs.writeFileSync(path.join(repoDir, 'rules/INDEX.md'), '# Rules\n')
     fs.writeFileSync(path.join(repoDir, 'rules/orphan.md'), '# Orphan\n')
-    await $`git add rules/`.cwd(repoDir).quiet()
+    await $`git add patchouli-go.yaml rules/`.cwd(repoDir).quiet()
 
     const badCommit = await $`git commit -m "feat(rules): add orphan"`.cwd(repoDir).nothrow().quiet()
     expect(badCommit.exitCode).not.toBe(0)
     expect(badCommit.stderr.toString()).toContain('missing-index-entry')
 
+    // 3. 在工作区留一个未暂存脏文件 (模拟同机其他 Agent 局部编辑)，同时补齐 INDEX → 合规提交成功并带 trailer
     fs.writeFileSync(path.join(repoDir, 'rules/wip-dirty.md'), 'Bad /Users/demo/leak\n')
     fs.writeFileSync(path.join(repoDir, 'rules/INDEX.md'), '# Rules\n\n- Use orphan -> [orphan.md](orphan.md)\n')
     await $`git add rules/INDEX.md`.cwd(repoDir).quiet()

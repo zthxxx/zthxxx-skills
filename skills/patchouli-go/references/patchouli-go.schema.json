@@ -1,10 +1,15 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://raw.githubusercontent.com/zthxxx/zthxxx-skills/main/skills/patchouli-go/references/patchouli.schema.json",
+  "$id": "https://raw.githubusercontent.com/zthxxx/zthxxx-skills/main/skills/patchouli-go/references/patchouli-go.schema.json",
   "title": "patchouli-go Repository Configuration",
-  "description": "Configuration schema for patchouli.yaml in a knowledge repository managed by patchouli-go.",
+  "description": "Configuration schema for patchouli-go.yaml in a knowledge & experience repository managed by patchouli-go.",
   "type": "object",
   "additionalProperties": false,
+  "required": [
+    "forbidden_names",
+    "extra_secret_patterns",
+    "host_tags"
+  ],
   "properties": {
     "forbidden_names": {
       "type": "array",
@@ -22,7 +27,10 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "pattern"],
+        "required": [
+          "name",
+          "pattern"
+        ],
         "properties": {
           "name": {
             "type": "string",
@@ -70,7 +78,11 @@
             "description": "Node/Bun process.platform values (e.g., darwin, linux, win32) belonging to this tag.",
             "items": {
               "type": "string",
-              "enum": ["darwin", "linux", "win32"]
+              "enum": [
+                "darwin",
+                "linux",
+                "win32"
+              ]
             }
           }
         }

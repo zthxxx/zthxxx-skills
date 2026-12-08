@@ -1,6 +1,6 @@
 ---
 name: setup-collab-session
-description: "让当前仓库接入 use-collab-session：检查环境，写入常驻指引，处理与现有规范、第三方 skills 的冲突，迁移文件。首次接入、`use-collab-session` 更新后，或第三方 skills 的 setup 重跑之后运行"
+description: 当前仓库接入并适配 `use-collab-session` skill ：检查环境，写入常驻指引，处理与现有规范、第三方 skills 的冲突，迁移文件。首次接入 `use-collab-session` 或其更新后、或第三方 skills 的 setup 重跑之后运行
 disable-model-invocation: true
 ---
 

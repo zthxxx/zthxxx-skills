@@ -1,6 +1,6 @@
 ---
 name: patchouli-go
-description: "跨项目与跨设备知识仓库的目录分类、协作规范、setup 流程与 lint 守卫。管理或接入知识仓库的规则 (rules/)、经验 (lessons/)、讨论板 (board/)、设备差异 (hosts/) 与分层索引渐进式披露时使用"
+description: 跨项目、跨设备、多 Agent 与人协作的知识经验在仓库如何管理的协作规范；管理维护仓库的规则 rules、经验 lessons、设备差异 hosts、讨论板 board 与分层索引渐进式披露索引
 ---
 
 # patchouli-go：跨项目知识仓库协作规范

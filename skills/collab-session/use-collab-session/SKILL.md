@@ -1,6 +1,6 @@
 ---
 name: use-collab-session
-description: "session 协作规范：一件事项一个 `sessions/<name>/` 工作区。开始任务、放置中间产物、记录 issue、ADR 或术语表、交接与接手、归档与恢复时使用"
+description: Agent 与人的协作规范：一件事项一个 `sessions/<name>/` 工作区。开始任务、放置中间产物、记录 issue、ADR 或术语表、交接与接手、归档与恢复时使用
 user-invocable: false
 ---
 

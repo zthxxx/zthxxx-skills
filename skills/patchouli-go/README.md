@@ -13,5 +13,5 @@
 - 仓库与全局入口接入流程：[references/setup.md](references/setup.md)
 - 配置模板与 Schema：[references/patchouli-go.template.yaml](references/patchouli-go.template.yaml)、
   [references/patchouli-go.schema.json](references/patchouli-go.schema.json)
-- 脚本：`scripts/init-config.ts`、`scripts/lint.ts`、`scripts/commit-msg.ts`、
-  `scripts/install-hooks.ts` 与 `scripts/hooks/` (仅依赖 Bun，无第三方 npm 依赖)
+- 脚本：`scripts/indexes.ts`、`scripts/init-config.ts`、`scripts/lint.ts`、
+  `scripts/commit-msg.ts`、`scripts/install-hooks.ts` 与 `scripts/hooks/` (仅依赖 Bun，无第三方 npm 依赖)

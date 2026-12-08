@@ -14,6 +14,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { $ } from 'bun'
 import { afterEach, describe, expect, test } from 'bun:test'
+import { inferInstalledRepoRoot } from '../../skills/patchouli-go/scripts/indexes'
 import { initConfigFile } from '../../skills/patchouli-go/scripts/init-config'
 import {
   appendCommitTrailers,
@@ -21,6 +22,7 @@ import {
   lintRepository,
   loadConfigFromSnapshot,
   parsePatchouliYaml,
+  resolveApplicableIndexes,
   resolveDeviceTags,
   runLint,
   slugifyGitHubHeading,
@@ -341,5 +343,76 @@ describe('真实 git 仓库与 hooks 端到端验证', () => {
     const logMsg = await $`git log -1 --format=%B`.cwd(repoDir).quiet().text()
     expect(logMsg).toContain('Host: ')
     expect(logMsg).toContain('Agent-Session: claude/deadbeef-1234')
+  })
+})
+
+describe('indexes.ts 本机适用索引范围解析', () => {
+  test('按 顶层 → 命中的 hosts/<tag> → hosts/<hostname> 顺序返回实际存在的索引', () => {
+    const config: PatchouliConfig = {
+      host_tags: {
+        'devbox-common': { os: ['linux'] },
+        'mac-common': { os: ['darwin'] },
+      },
+    }
+    const existing = new Set([
+      '/repo/rules/INDEX.md',
+      '/repo/lessons/INDEX.md',
+      '/repo/hosts/devbox-common/rules/INDEX.md',
+      '/repo/hosts/workstation-a/rules/INDEX.md',
+      '/repo/hosts/workstation-a/lessons/INDEX.md',
+    ])
+
+    const macRes = resolveApplicableIndexes({
+      repoRoot: '/repo',
+      config,
+      device: makeDevice({ hostname: 'workstation-a', platform: 'darwin', pathExists: p => existing.has(p) }),
+    })
+    expect(macRes.activeTags).toEqual(['mac-common'])
+    expect(macRes.indexes.map(i => `${i.scope}:${i.relPath}`)).toEqual([
+      'top:rules/INDEX.md',
+      'host:hosts/workstation-a/rules/INDEX.md',
+      'top:lessons/INDEX.md',
+      'host:hosts/workstation-a/lessons/INDEX.md',
+    ])
+
+    const linuxRes = resolveApplicableIndexes({
+      repoRoot: '/repo',
+      config,
+      device: makeDevice({ hostname: 'dev-node-01', platform: 'linux', pathExists: p => existing.has(p) }),
+    })
+    expect(linuxRes.activeTags).toEqual(['devbox-common'])
+    expect(linuxRes.indexes.map(i => `${i.scope}:${i.relPath}`)).toEqual([
+      'top:rules/INDEX.md',
+      'tag:hosts/devbox-common/rules/INDEX.md',
+      'top:lessons/INDEX.md',
+    ])
+  })
+
+  test('inferInstalledRepoRoot 能从 .agents/skills/patchouli-go/scripts 准确反推仓库根，且 indexes.ts CLI 跨 cwd 可用', async () => {
+    expect(inferInstalledRepoRoot('/tmp/demo/.agents/skills/patchouli-go/scripts')).toBe('/tmp/demo')
+    expect(inferInstalledRepoRoot('/tmp/zthxxx-skills/skills/patchouli-go/scripts')).toBeNull()
+
+    const repoDir = makeTempDir('patchouli-idx-cli-')
+    const otherCwd = makeTempDir('patchouli-other-cwd-')
+    const skillScriptsDir = path.resolve(import.meta.dir, '../../skills/patchouli-go/scripts')
+
+    fs.mkdirSync(path.join(repoDir, 'rules'), { recursive: true })
+    fs.mkdirSync(path.join(repoDir, 'hosts/devbox-common/rules'), { recursive: true })
+    fs.writeFileSync(
+      path.join(repoDir, 'patchouli-go.yaml'),
+      '# yaml-language-server: $schema=./s.json\nhost_tags:\n  devbox-common:\n    os: [linux]\n',
+    )
+    fs.writeFileSync(path.join(repoDir, 'rules/INDEX.md'), '# Top Rules\n- top-item\n')
+    fs.writeFileSync(path.join(repoDir, 'hosts/devbox-common/rules/INDEX.md'), '# Devbox Rules\n- devbox-item\n')
+
+    const catOut = await $`bun ${path.join(skillScriptsDir, 'indexes.ts')} --repo ${repoDir} --platform linux --hostname dev-node-01 --cat`
+      .cwd(otherCwd)
+      .quiet()
+      .text()
+    expect(catOut).toContain('tags: devbox-common')
+    expect(catOut).toContain('=== rules/INDEX.md [top]')
+    expect(catOut).toContain('- top-item')
+    expect(catOut).toContain('=== hosts/devbox-common/rules/INDEX.md [tag:devbox-common]')
+    expect(catOut).toContain('- devbox-item')
   })
 })

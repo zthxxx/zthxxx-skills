@@ -81,14 +81,24 @@ function makeDevice(overrides: Partial<DeviceContext> = {}): DeviceContext {
 }
 
 describe('patchouli-go.yaml 解析、必填校验、模板与设备 tag 匹配', () => {
-  test('合法 YAML 配置完整解析，含 $schema、host_tags 与 forbidden_names', () => {
-    const yaml = [
+  test('仅填必填字段 (name + zones) 与可选 host_tags 均可完整解析', () => {
+    const minimalYaml = [
       '# yaml-language-server: $schema=./references/patchouli-go.schema.json',
-      'forbidden_names:',
-      '  - secret-personal-repo',
-      'extra_secret_patterns:',
-      '  - name: corp-key',
-      '    pattern: "CORP_[0-9]{8}"',
+      'name: demo-notes',
+      'zones:',
+      '  - rules',
+      '  - lessons',
+    ].join('\n')
+    const minParsed = parsePatchouliYaml(minimalYaml)
+    expect(minParsed.errors).toEqual([])
+    expect(minParsed.config.name).toBe('demo-notes')
+    expect(minParsed.config.zones).toEqual(['rules', 'lessons'])
+    expect(minParsed.config.host_tags).toEqual({})
+
+    const fullYaml = [
+      '# yaml-language-server: $schema=./references/patchouli-go.schema.json',
+      'name: shared-notes',
+      'zones: [rules, lessons, board, hosts]',
       'host_tags:',
       '  devbox-common:',
       '    os: [linux]',
@@ -97,41 +107,42 @@ describe('patchouli-go.yaml 解析、必填校验、模板与设备 tag 匹配',
       '    hostnames: [workstation-a, workstation-b]',
     ].join('\n')
 
-    const { config, errors } = parsePatchouliYaml(yaml)
+    const { config, errors } = parsePatchouliYaml(fullYaml)
     expect(errors).toEqual([])
-    expect(config.forbidden_names).toEqual(['secret-personal-repo'])
-    expect(config.extra_secret_patterns).toEqual([{ name: 'corp-key', pattern: 'CORP_[0-9]{8}' }])
     expect(resolveDeviceTags(config, { hostname: 'dev-node-01', platform: 'linux' })).toEqual(['devbox-common'])
     expect(resolveDeviceTags(config, { hostname: 'workstation-a', platform: 'darwin' })).toEqual(['mac-work'])
     expect(resolveDeviceTags(config, { hostname: 'other-linux', platform: 'linux' })).toEqual([])
   })
 
-  test('空文件、仅注释文件、缺 $schema 或缺必填字段均返回 invalid-config', () => {
+  test('空文件、仅注释文件、缺 $schema、空 name、空/非法 zones 均返回 invalid-config', () => {
     expect(parsePatchouliYaml('').errors.length).toBeGreaterThan(0)
     expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\n# only comments\n').errors.length).toBeGreaterThan(0)
-    expect(parsePatchouliYaml('forbidden_names: []\nextra_secret_patterns: []\nhost_tags: {}\n').errors.some(e => e.message.includes('$schema'))).toBe(true)
-    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nforbidden_names: []\n').errors.length).toBe(2)
-    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nforbidden_names: [unclosed').errors.length).toBeGreaterThan(0)
+    expect(parsePatchouliYaml('name: demo\nzones: [rules]\n').errors.some(e => e.message.includes('$schema'))).toBe(true)
+    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nname: ""\nzones: [rules]\n').errors.some(e => e.message.includes('"name"'))).toBe(true)
+    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nname: demo\nzones: []\n').errors.some(e => e.message.includes('"zones"'))).toBe(true)
+    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nname: demo\nzones: [unknown]\n').errors.some(e => e.message.includes('非法分区'))).toBe(true)
+    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nname: [unclosed').errors.length).toBeGreaterThan(0)
   })
 
-  test('仓库缺少 patchouli-go.yaml 触发 missing-config，内置模板与 init-config.ts 产出直接通过校验', async () => {
+  test('未填写 name 的原始模板会被拦截；init-config.ts 自动填入 name 后直接通过校验', async () => {
     const emptyRepo = makeSnapshot({ 'README.md': '# Empty\n' })
-    const missing = loadConfigFromSnapshot(emptyRepo)
-    expect(missing.errors.map(e => e.rule)).toEqual(['missing-config'])
+    expect(loadConfigFromSnapshot(emptyRepo).errors.map(e => e.rule)).toEqual(['missing-config'])
 
+    // 原始模板中 name 为空字符串，未填写前不允许直接提交
     const templatePath = path.resolve(import.meta.dir, '../../skills/patchouli-go/references/patchouli-go.template.yaml')
     const templateContent = fs.readFileSync(templatePath, 'utf8')
-    expect(parsePatchouliYaml(templateContent).errors).toEqual([])
+    expect(parsePatchouliYaml(templateContent).errors.some(e => e.message.includes('"name"'))).toBe(true)
 
     const repoDir = makeTempDir('patchouli-init-cfg-')
-    const { targetPath } = initConfigFile({ repoRoot: repoDir })
+    const { targetPath, name } = initConfigFile({ repoRoot: repoDir, zones: ['rules', 'lessons', 'board', 'hosts'] })
     expect(fs.existsSync(targetPath)).toBe(true)
+    expect(name).toBe(path.basename(repoDir))
     const res = await lintRepository({ repoRoot: repoDir, mode: 'all', device: makeDevice() })
     expect(res.issues).toEqual([])
   })
 })
 
-describe('Markdown 链接、锚点与索引可达性 (property-based)', () => {
+describe('Markdown 链接、锚点与已启用分区的索引可达性 (property-based)', () => {
   test('随机生成的合法知识经验仓库结构全部零报错', () => {
     const rand = mulberry32(20261208)
     for (let trial = 0; trial < 20; trial++) {
@@ -154,16 +165,19 @@ describe('Markdown 链接、锚点与索引可达性 (property-based)', () => {
     }
   })
 
-  test('未挂入 INDEX.md 的规则与经验必定触发 missing-index-entry', () => {
+  test('未挂入 INDEX.md 的已启用分区规则必定触发 missing-index-entry，未启用分区不强制校验', () => {
     const rand = mulberry32(42)
+    const rulesOnlyConfig: PatchouliConfig = { ...DEFAULT_CONFIG, zones: ['rules'] }
     for (let trial = 0; trial < 15; trial++) {
       const orphan = randomSlug(rand)
       const snapshot = makeSnapshot({
         'rules/INDEX.md': '# Rules\n',
         [`rules/${orphan}.md`]: `# ${orphan}\n`,
+        'lessons/INDEX.md': '# Lessons\n',
+        [`lessons/topic/${orphan}.md`]: `# ${orphan}\n`,
       })
-      const res = runLint({ snapshot, config: DEFAULT_CONFIG, device: makeDevice() })
-      expect(res.issues.some(i => i.rule === 'missing-index-entry' && i.file === `rules/${orphan}.md`)).toBe(true)
+      const res = runLint({ snapshot, config: rulesOnlyConfig, device: makeDevice() })
+      expect(res.issues.map(i => `${i.file}:${i.rule}`)).toEqual([`rules/${orphan}.md:missing-index-entry`])
     }
   })
 
@@ -210,7 +224,7 @@ describe('Markdown 链接、锚点与索引可达性 (property-based)', () => {
   })
 })
 
-describe('绝对路径、~/ 环境路径作用域、禁止词与密钥守卫', () => {
+describe('绝对路径与 ~/ 环境路径作用域守卫', () => {
   test('绝对用户路径与 / 开头仓内链接在正文与代码块中均被拦截', () => {
     const snapshot = makeSnapshot({
       'README.md': [
@@ -265,37 +279,6 @@ describe('绝对路径、~/ 环境路径作用域、禁止词与密钥守卫', (
       'rules/common.md:missing-home-path',
     ])
   })
-
-  test('forbidden_names 与密钥在全文 (含代码块) 拦截，但跳过 patchouli-go.yaml 自身', () => {
-    const config: PatchouliConfig = {
-      ...DEFAULT_CONFIG,
-      forbidden_names: ['private-parent-repo'],
-      extra_secret_patterns: [{ name: 'corp-tok', pattern: 'CORP_TOK_[0-9]{10}' }],
-    }
-    const fakeGhToken = `ghp_${'a1B2c3D4e5'.repeat(4)}`
-    const snapshot = makeSnapshot({
-      'patchouli-go.yaml': [
-        '# yaml-language-server: $schema=./schema.json',
-        'forbidden_names:',
-        '  - private-parent-repo',
-        'extra_secret_patterns:',
-        '  - name: corp-tok',
-        '    pattern: CORP_TOK_[0-9]{10}',
-        'host_tags: {}',
-      ].join('\n'),
-      'README.md': [
-        '```sh',
-        'echo private-parent-repo',
-        `TOKEN=${fakeGhToken}`,
-        'CORP=CORP_TOK_1234567890',
-        '```',
-      ].join('\n'),
-    })
-
-    const res = runLint({ snapshot, config, device: makeDevice() })
-    expect(res.issues.every(i => i.file === 'README.md')).toBe(true)
-    expect(res.issues.map(i => i.rule).sort()).toEqual(['forbidden-name', 'secret-detected', 'secret-detected'])
-  })
 })
 
 describe('Commit Trailer 注入幂等性 (property-based)', () => {
@@ -347,7 +330,7 @@ describe('真实 git 仓库与 hooks 端到端验证', () => {
     expect(emptyCfgCommit.exitCode).not.toBe(0)
     expect(emptyCfgCommit.stderr.toString()).toContain('invalid-config')
 
-    // 2. 用 init-config.ts 生成合法模板，但暂存一个未挂入 INDEX.md 的规则 → 仍应被拦截
+    // 2. 用 init-config.ts 生成合法配置，但暂存一个未挂入 INDEX.md 的规则 → 仍应被拦截
     await $`bun ${path.join(skillScriptsDir, 'init-config.ts')} --force`.cwd(repoDir).quiet()
     fs.mkdirSync(path.join(repoDir, 'rules'), { recursive: true })
     fs.writeFileSync(path.join(repoDir, 'rules/INDEX.md'), '# Rules\n')
@@ -358,7 +341,7 @@ describe('真实 git 仓库与 hooks 端到端验证', () => {
     expect(badCommit.exitCode).not.toBe(0)
     expect(badCommit.stderr.toString()).toContain('missing-index-entry')
 
-    // 3. 在工作区留一个未暂存脏文件 (模拟同机其他 Agent 局部编辑)，同时补齐 INDEX → 合规提交成功并带 trailer
+    // 3. 工作区留未暂存脏文件，同时补齐 INDEX → 合规提交成功并带 trailer
     fs.writeFileSync(path.join(repoDir, 'rules/wip-dirty.md'), 'Bad /Users/demo/leak\n')
     fs.writeFileSync(path.join(repoDir, 'rules/INDEX.md'), '# Rules\n\n- Use orphan -> [orphan.md](orphan.md)\n')
     await $`git add rules/INDEX.md`.cwd(repoDir).quiet()

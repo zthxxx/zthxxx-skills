@@ -4,6 +4,7 @@ claude
 cspell
 devbox
 feishu
+gitleaks
 mtimes
 nothrow
 openai

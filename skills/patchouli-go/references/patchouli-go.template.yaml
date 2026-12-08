@@ -1,22 +1,24 @@
 # yaml-language-server: $schema=./.agents/skills/patchouli-go/references/patchouli-go.schema.json
 # 若 skill 安装在其他路径或希望指向公开 Schema，可将上方路径改为实际路径或 raw GitHub URL
 
-# [必填] 本仓库全文禁止出现的名称 (如在受限子仓库中禁止反向引用主仓库名)；无禁止项时保留空列表 []
-forbidden_names: []
+# [必填] 当前知识经验仓库名称 (不能为空，未填写时 lint 会拦截提交)
+name: ''
 
-# [必填] 本仓库追加的内部密钥/令牌正则 (通用私钥头、GitHub/AWS/OpenAI/Slack 令牌已内置)；无追加时保留空列表 []
-extra_secret_patterns: []
-#  - name: internal-token
-#    pattern: 'INTERNAL_TOKEN_[A-Za-z0-9]{24,}'
+# [必填] 本仓库启用的知识分区 (至少选一项；可选值: rules, lessons, board, hosts)
+zones:
+  - rules
+  - lessons
+  - board
 
-# [必填] 设备分组 tag 匹配规则，供 lint 判断当前设备应校验哪些 hosts/<tag>/ 目录；无分组时保留空映射 {}
-host_tags: {}
-#  linux-devbox:
-#    description: Linux 开发机共用配置
-#    os:
-#      - linux
-#    hostname_patterns:
-#      - '^devbox-'
+# [可选] 启用 hosts/ 且需要按设备类别分组时配置，不需要则省略
+# host_tags:
+#   linux-devbox:
+#     description: Linux 开发机共用配置
+#     os:
+#       - linux
+#     hostname_patterns:
+#       - '^devbox-'
 
-# [可选] 额外忽略 lint 检查的仓库相对路径前缀 (默认已忽略 .git/、.agents/、.claude/、node_modules/)
-ignore_paths: []
+# [可选] 额外忽略 lint 检查的仓库相对路径前缀 (默认已忽略 .git/、.agents/、.claude/、node_modules/)，不需要则省略
+# ignore_paths:
+#   - drafts/

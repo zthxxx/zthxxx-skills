@@ -6,49 +6,33 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "forbidden_names",
-    "extra_secret_patterns",
-    "host_tags"
+    "name",
+    "zones"
   ],
   "properties": {
-    "forbidden_names": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Identifier of this knowledge & experience repository (e.g., repository directory name)."
+    },
+    "zones": {
       "type": "array",
-      "description": "Case-insensitive substrings forbidden anywhere in repository files (including code blocks), e.g., preventing reverse references to a parent personal repository.",
-      "default": [],
+      "minItems": 1,
+      "uniqueItems": true,
+      "description": "Enabled knowledge zones managed by patchouli-go in this repository.",
       "items": {
         "type": "string",
-        "minLength": 1
-      }
-    },
-    "extra_secret_patterns": {
-      "type": "array",
-      "description": "Additional regex patterns for repository-specific or internal secrets/tokens checked across full file text.",
-      "default": [],
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "name",
-          "pattern"
-        ],
-        "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Human-readable identifier shown in lint error output."
-          },
-          "pattern": {
-            "type": "string",
-            "minLength": 1,
-            "description": "JavaScript regular expression source."
-          }
-        }
+        "enum": [
+          "rules",
+          "lessons",
+          "board",
+          "hosts"
+        ]
       }
     },
     "host_tags": {
       "type": "object",
-      "description": "Mapping from device group tag name (matching hosts/<tag>/) to matching predicates for the current machine.",
-      "default": {},
+      "description": "Optional mapping from device group tag (matching hosts/<tag>/) to matching predicates for the current machine.",
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,
@@ -75,7 +59,7 @@
           },
           "os": {
             "type": "array",
-            "description": "Node/Bun process.platform values (e.g., darwin, linux, win32) belonging to this tag.",
+            "description": "Node/Bun process.platform values (darwin, linux, win32) belonging to this tag.",
             "items": {
               "type": "string",
               "enum": [
@@ -90,8 +74,7 @@
     },
     "ignore_paths": {
       "type": "array",
-      "description": "Additional repo-relative path prefixes ignored by lint (on top of .git/, .agents/, .claude/, node_modules/).",
-      "default": [],
+      "description": "Optional repo-relative path prefixes ignored by lint (on top of .git/, .agents/, .claude/, node_modules/).",
       "items": {
         "type": "string",
         "minLength": 1

@@ -9,11 +9,11 @@
 1. **创建知识协作目录**：按需建立 `rules/`、`lessons/`、`board/`，跨多台设备时建立 `hosts/`，
    并在每个 `rules/` 与 `lessons/` 目录下创建 `INDEX.md`
 2. **生成 `patchouli-go.yaml`**：运行初始化脚本从模板 [patchouli-go.template.yaml](patchouli-go.template.yaml)
-   在仓库根目录生成配置文件 (自动写入顶部 `$schema` 指向 [patchouli-go.schema.json](patchouli-go.schema.json)
-   与全部必填字段)，随后按本仓库实际约束填写 `forbidden_names`、`extra_secret_patterns` 与 `host_tags`：
+   在仓库根目录生成配置文件 (自动写入顶部 `$schema` 指向 [patchouli-go.schema.json](patchouli-go.schema.json)、
+   仓库 `name` 与启用分区 `zones`)，仅在需要设备分组或忽略路径时再补充可选字段 `host_tags`、`ignore_paths`：
 
 ```bash
-bun <skill-dir>/scripts/init-config.ts
+bun <skill-dir>/scripts/init-config.ts --zones rules,lessons,board,hosts
 ```
 
 3. **配置 Git Hooks**：在仓库根目录运行 `bun <skill-dir>/scripts/install-hooks.ts`，

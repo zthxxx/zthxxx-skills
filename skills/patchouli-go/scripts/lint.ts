@@ -3,8 +3,7 @@
  * patchouli-go 质量守卫 CLI
  *
  * 需求：在提交前、合并前或手动全量检查时，校验知识经验仓库的配置文件完整性、引用完整、
- *   索引可达、无绝对路径、环境路径存在性 (~/ 按顶层 / hosts/<tag> / hosts/<hostname> 作用域)
- *   以及禁止词与密钥泄露
+ *   已启用分区索引可达、无绝对路径与环境路径存在性 (~/ 按顶层 / hosts/<tag> / hosts/<hostname> 作用域)
  *
  * 用法：
  *   bun scripts/lint.ts [--staged | --all | --post-rewrite] [--repo <dir>] [--hostname <name>]

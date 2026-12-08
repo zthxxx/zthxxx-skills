@@ -1,6 +1,10 @@
 /**
  * patchouli-go 核心库：配置加载、设备 tag 解析、Markdown 校验与 commit trailer 处理
  *
+ * 职责聚焦于知识经验仓库的结构规范：配置文件有效性、相对链接与锚点、
+ * 已启用分区的 INDEX.md 渐进式披露可达性，以及跨设备路径规范 (无绝对路径、~/ 作用域存在性)。
+ * 通用密钥扫描与禁词检查交由专门工具 (如 gitleaks、cspell) 负责，不耦合进本库。
+ *
  * 设计为纯函数 + 显式依赖注入 (DeviceContext / RepoSnapshot / pathExists)，
  * 便于单测在隔离临时目录或内存快照上做 property-based 验证，无需任何 mock
  */
@@ -12,10 +16,7 @@ import { $ } from 'bun'
 
 // ---- 类型定义 (declare-before-implement) ----
 
-export interface SecretPattern {
-  name: string
-  pattern: string
-}
+export type ZoneName = 'rules' | 'lessons' | 'board' | 'hosts'
 
 export interface HostTagRule {
   description?: string
@@ -25,8 +26,8 @@ export interface HostTagRule {
 }
 
 export interface PatchouliConfig {
-  forbidden_names: string[]
-  extra_secret_patterns: SecretPattern[]
+  name: string
+  zones: ZoneName[]
   host_tags: Record<string, HostTagRule>
   ignore_paths: string[]
 }
@@ -46,8 +47,6 @@ export type LintRuleId
     | 'missing-index-entry'
     | 'absolute-path'
     | 'missing-home-path'
-    | 'forbidden-name'
-    | 'secret-detected'
 
 export interface ConfigValidationError {
   rule: 'missing-config' | 'invalid-config'
@@ -144,6 +143,7 @@ const YAML_SCHEMA_COMMENT_RE = /^#\s*yaml-language-server:\s*\$schema=\S+/m
 
 export const CONFIG_FILENAME = 'patchouli-go.yaml'
 export const CONFIG_FILENAMES = ['patchouli-go.yaml', 'patchouli-go.yml'] as const
+export const VALID_ZONES: readonly ZoneName[] = ['rules', 'lessons', 'board', 'hosts'] as const
 
 export const DEFAULT_IGNORE_PREFIXES = [
   '.git/',
@@ -152,37 +152,9 @@ export const DEFAULT_IGNORE_PREFIXES = [
   'node_modules/',
 ] as const
 
-export const BUILTIN_SECRET_PATTERNS: readonly SecretPattern[] = [
-  {
-    name: 'private-key-header',
-    pattern: '-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----',
-  },
-  {
-    name: 'github-token',
-    pattern: '\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\\b',
-  },
-  {
-    name: 'github-fine-grained-pat',
-    pattern: '\\bgithub_pat_[A-Za-z0-9_]{22,}\\b',
-  },
-  {
-    name: 'aws-access-key',
-    pattern: '\\bAKIA[0-9A-Z]{16}\\b',
-  },
-  {
-    name: 'slack-token',
-    // cspell:ignore xoxb xoxa xoxp xoxr xoxs
-    pattern: '\\b(?:xoxb|xoxa|xoxp|xoxr|xoxs)-[0-9A-Za-z-]{10,}\\b',
-  },
-  {
-    name: 'openai-api-key',
-    pattern: '\\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}\\b',
-  },
-] as const
-
 export const DEFAULT_CONFIG: PatchouliConfig = {
-  forbidden_names: [],
-  extra_secret_patterns: [],
+  name: 'default',
+  zones: ['rules', 'lessons', 'board', 'hosts'],
   host_tags: {},
   ignore_paths: [],
 }
@@ -205,9 +177,13 @@ export function isIgnoredPath(relPath: string, extraIgnores: readonly string[] =
   return false
 }
 
+function isZoneName(value: unknown): value is ZoneName {
+  return typeof value === 'string' && (VALID_ZONES as readonly string[]).includes(value)
+}
+
 export function parsePatchouliYaml(raw: string): { config: PatchouliConfig, errors: ConfigValidationError[] } {
   const errors: ConfigValidationError[] = []
-  const templateFix = '运行 bun <skill-dir>/scripts/init-config.ts 或参照 references/patchouli-go.template.yaml 补全必填字段与顶部 $schema 声明'
+  const templateFix = '运行 bun <skill-dir>/scripts/init-config.ts 或参照 references/patchouli-go.template.yaml 填写必填字段 (name、zones) 与顶部 $schema 声明'
 
   if (raw.trim().length === 0) {
     errors.push({
@@ -246,70 +222,90 @@ export function parsePatchouliYaml(raw: string): { config: PatchouliConfig, erro
     }
     const obj = parsed as Record<string, unknown>
 
-    if (!('forbidden_names' in obj) || !Array.isArray(obj.forbidden_names)) {
+    // 校验必填字段: name (非空字符串)
+    const name = typeof obj.name === 'string' ? obj.name.trim() : ''
+    if (name.length === 0) {
       errors.push({
         rule: 'invalid-config',
-        message: `${CONFIG_FILENAME} 缺少必填数组字段 "forbidden_names" (无禁止项时写 [])`,
-        fix: '添加 forbidden_names: [] 或填写禁止词列表',
-      })
-    }
-    if (!('extra_secret_patterns' in obj) || !Array.isArray(obj.extra_secret_patterns)) {
-      errors.push({
-        rule: 'invalid-config',
-        message: `${CONFIG_FILENAME} 缺少必填数组字段 "extra_secret_patterns" (无追加时写 [])`,
-        fix: '添加 extra_secret_patterns: [] 或填写密钥正则列表',
-      })
-    }
-    if (
-      !('host_tags' in obj)
-      || typeof obj.host_tags !== 'object'
-      || obj.host_tags === null
-      || Array.isArray(obj.host_tags)
-    ) {
-      errors.push({
-        rule: 'invalid-config',
-        message: `${CONFIG_FILENAME} 缺少必填映射字段 "host_tags" (无设备分组时写 {})`,
-        fix: '添加 host_tags: {} 或填写设备分组规则',
+        message: `${CONFIG_FILENAME} 缺少必填字段 "name" 或值为空`,
+        fix: '填写当前知识经验仓库的名称 (非空字符串)',
       })
     }
 
-    const forbidden_names = Array.isArray(obj.forbidden_names)
-      ? obj.forbidden_names.filter((v): v is string => typeof v === 'string' && v.length > 0)
-      : []
-    const extra_secret_patterns: SecretPattern[] = Array.isArray(obj.extra_secret_patterns)
-      ? obj.extra_secret_patterns.filter(
-          (v): v is SecretPattern =>
-            typeof v === 'object'
-            && v !== null
-            && typeof (v as Record<string, unknown>).name === 'string'
-            && typeof (v as Record<string, unknown>).pattern === 'string',
-        )
-      : []
-    const ignore_paths = Array.isArray(obj.ignore_paths)
-      ? obj.ignore_paths.filter((v): v is string => typeof v === 'string' && v.length > 0)
-      : []
+    // 校验必填字段: zones (非空合法分区列表)
+    const zones: ZoneName[] = []
+    if (!Array.isArray(obj.zones) || obj.zones.length === 0) {
+      errors.push({
+        rule: 'invalid-config',
+        message: `${CONFIG_FILENAME} 缺少必填数组字段 "zones" 或列表为空`,
+        fix: `至少声明一个启用的分区 (${VALID_ZONES.join(', ')})`,
+      })
+    }
+    else {
+      const seen = new Set<string>()
+      for (const z of obj.zones) {
+        if (!isZoneName(z)) {
+          errors.push({
+            rule: 'invalid-config',
+            message: `${CONFIG_FILENAME} 的 zones 包含非法分区 "${String(z)}"`,
+            fix: `zones 仅允许取值: ${VALID_ZONES.join(', ')}`,
+          })
+        }
+        else if (!seen.has(z)) {
+          seen.add(z)
+          zones.push(z)
+        }
+      }
+    }
+
+    // 可选字段: ignore_paths
+    let ignore_paths: string[] = []
+    if (obj.ignore_paths !== undefined) {
+      if (!Array.isArray(obj.ignore_paths)) {
+        errors.push({
+          rule: 'invalid-config',
+          message: `${CONFIG_FILENAME} 的可选字段 "ignore_paths" 必须是字符串数组`,
+          fix: '改为字符串数组或直接省略该字段',
+        })
+      }
+      else {
+        ignore_paths = obj.ignore_paths.filter((v): v is string => typeof v === 'string' && v.length > 0)
+      }
+    }
+
+    // 可选字段: host_tags
     const host_tags: Record<string, HostTagRule> = {}
-    if (typeof obj.host_tags === 'object' && obj.host_tags !== null && !Array.isArray(obj.host_tags)) {
-      for (const [tag, rule] of Object.entries(obj.host_tags as Record<string, unknown>)) {
-        if (typeof rule === 'object' && rule !== null && !Array.isArray(rule)) {
-          const r = rule as Record<string, unknown>
-          host_tags[tag] = {
-            description: typeof r.description === 'string' ? r.description : undefined,
-            hostnames: Array.isArray(r.hostnames) ? r.hostnames.filter((x): x is string => typeof x === 'string') : undefined,
-            hostname_patterns: Array.isArray(r.hostname_patterns)
-              ? r.hostname_patterns.filter((x): x is string => typeof x === 'string')
-              : undefined,
-            os: Array.isArray(r.os)
-              ? r.os.filter((x): x is 'darwin' | 'linux' | 'win32' => x === 'darwin' || x === 'linux' || x === 'win32')
-              : undefined,
+    if (obj.host_tags !== undefined) {
+      if (typeof obj.host_tags !== 'object' || obj.host_tags === null || Array.isArray(obj.host_tags)) {
+        errors.push({
+          rule: 'invalid-config',
+          message: `${CONFIG_FILENAME} 的可选字段 "host_tags" 必须是映射对象`,
+          fix: '改为 tag → 匹配规则的映射对象，或直接省略该字段',
+        })
+      }
+      else {
+        for (const [tag, rule] of Object.entries(obj.host_tags as Record<string, unknown>)) {
+          if (typeof rule === 'object' && rule !== null && !Array.isArray(rule)) {
+            const r = rule as Record<string, unknown>
+            host_tags[tag] = {
+              description: typeof r.description === 'string' ? r.description : undefined,
+              hostnames: Array.isArray(r.hostnames) ? r.hostnames.filter((x): x is string => typeof x === 'string') : undefined,
+              hostname_patterns: Array.isArray(r.hostname_patterns)
+                ? r.hostname_patterns.filter((x): x is string => typeof x === 'string')
+                : undefined,
+              os: Array.isArray(r.os)
+                ? r.os.filter((x): x is 'darwin' | 'linux' | 'win32' => x === 'darwin' || x === 'linux' || x === 'win32')
+                : undefined,
+            }
           }
         }
       }
     }
+
     return {
       config: {
-        forbidden_names,
-        extra_secret_patterns,
+        name: name || DEFAULT_CONFIG.name,
+        zones: zones.length > 0 ? zones : DEFAULT_CONFIG.zones,
         host_tags,
         ignore_paths,
       },
@@ -525,7 +521,7 @@ export async function loadRepoSnapshot(repoRoot: string, mode: LintMode): Promis
     return { files, targets, deleted }
   }
 
-  // staged 模式：仅以暂存区快照 (index) 为准，完全隔离同机其他 Agent 的未暂存工作区修改
+  // staged 模式：仅以暂存区快照 (index) 为准，隔离同机其他 Agent 的未暂存局部修改
   const trackedRaw = (await $`git ls-files -z`.cwd(repoRoot).quiet().text()).split('\0').filter(Boolean)
   const diffRaw = (await $`git diff --cached --name-status -z`.cwd(repoRoot).quiet().text()).split('\0')
 
@@ -589,25 +585,28 @@ export async function loadRepoSnapshot(repoRoot: string, mode: LintMode): Promis
 
 // ---- 核心校验逻辑 ----
 
-/** 判断一个知识文件归属哪一份 INDEX.md (仅限 rules/ 与 lessons/，含 hosts/<scope>/ 下) */
-export function resolveOwningIndex(relPath: string): string | null {
+/** 判断一个知识文件归属哪一份 INDEX.md (仅针对 config.zones 已启用的分区) */
+export function resolveOwningIndex(relPath: string, enabledZones: readonly ZoneName[]): string | null {
   const posix = toPosixPath(relPath)
   if (!posix.endsWith('.md')) {
     return null
   }
   const topMatch = posix.match(TOP_KNOWLEDGE_RE)
   if (topMatch) {
-    if (topMatch[2] === 'INDEX.md') {
+    const zone = topMatch[1] as ZoneName
+    if (!enabledZones.includes(zone) || topMatch[2] === 'INDEX.md') {
       return null
     }
-    return `${topMatch[1]}/INDEX.md`
+    return `${zone}/INDEX.md`
   }
   const hostMatch = posix.match(HOST_KNOWLEDGE_RE)
-  if (hostMatch) {
-    if (hostMatch[2] === 'INDEX.md') {
+  if (hostMatch && enabledZones.includes('hosts')) {
+    const prefix = hostMatch[1]!
+    const zone = prefix.endsWith('/rules') ? 'rules' : 'lessons'
+    if (!enabledZones.includes(zone) || hostMatch[2] === 'INDEX.md') {
       return null
     }
-    return `${hostMatch[1]}/INDEX.md`
+    return `${prefix}/INDEX.md`
   }
   return null
 }
@@ -636,11 +635,6 @@ export function resolveRelativeLinkTarget(fromFile: string, rawTarget: string): 
   const dir = path.posix.dirname(toPosixPath(fromFile))
   const joined = dir === '.' ? path.posix.normalize(pathPart) : path.posix.normalize(path.posix.join(dir, pathPart))
   return { targetPath: joined, anchor }
-}
-
-function isConfigFile(relPath: string): boolean {
-  const posix = toPosixPath(relPath)
-  return posix === 'patchouli-go.yaml' || posix === 'patchouli-go.yml'
 }
 
 function directoryExistsInSnapshot(snapshot: RepoSnapshot, dirPath: string): boolean {
@@ -691,27 +685,6 @@ export function runLint(options: {
     }
   }
 
-  const compiledSecrets: Array<{ name: string, regex: RegExp }> = []
-  for (const item of [...BUILTIN_SECRET_PATTERNS, ...config.extra_secret_patterns]) {
-    try {
-      compiledSecrets.push({ name: item.name, regex: new RegExp(item.pattern) })
-    }
-    catch (err) {
-      issues.push({
-        file: CONFIG_FILENAME,
-        line: 1,
-        rule: 'invalid-config',
-        message: `extra_secret_patterns.${item.name} 正则无效: ${err instanceof Error ? err.message : String(err)}`,
-        fix: '修正该条 pattern 为合法的 JavaScript 正则表达式',
-      })
-    }
-  }
-
-  const forbiddenLower = config.forbidden_names.map(name => ({
-    raw: name,
-    lower: name.toLowerCase(),
-  }))
-
   const checkedTargets = [...snapshot.targets].filter(f => !isIgnoredPath(f, config.ignore_paths))
   for (const relPath of checkedTargets) {
     const content = snapshot.files.get(relPath)
@@ -721,6 +694,7 @@ export function runLint(options: {
 
     const lines = content.split(LINE_SPLIT_RE)
 
+    // 全文检查绝对用户路径 (含代码块)
     for (let idx = 0; idx < lines.length; idx++) {
       const line = lines[idx]!
       const lineNo = idx + 1
@@ -734,33 +708,6 @@ export function runLint(options: {
           message: `出现绝对用户路径 "${absMatch[1]}"`,
           fix: '仓库内改用相对路径，仓库外改用 ~/ 开头，避免泄露用户名或换机失效',
         })
-      }
-
-      if (!isConfigFile(relPath)) {
-        const lowerLine = line.toLowerCase()
-        for (const item of forbiddenLower) {
-          if (lowerLine.includes(item.lower)) {
-            issues.push({
-              file: relPath,
-              line: lineNo,
-              rule: 'forbidden-name',
-              message: `出现本仓库禁止的名称 "${item.raw}"`,
-              fix: `移除对 "${item.raw}" 的引用，确保受限设备能独立读懂本仓库`,
-            })
-          }
-        }
-
-        for (const secret of compiledSecrets) {
-          if (secret.regex.test(line)) {
-            issues.push({
-              file: relPath,
-              line: lineNo,
-              rule: 'secret-detected',
-              message: `疑似包含敏感密钥 (${secret.name})`,
-              fix: '立即删除真实密钥或令牌，仅保留环境变量名或脱敏占位符',
-            })
-          }
-        }
       }
     }
 
@@ -857,7 +804,7 @@ export function runLint(options: {
 
   const indexesToVerify = new Set<string>()
   for (const relPath of checkedTargets) {
-    const owner = resolveOwningIndex(relPath)
+    const owner = resolveOwningIndex(relPath, config.zones)
     if (owner) {
       indexesToVerify.add(owner)
     }
@@ -884,7 +831,7 @@ export function runLint(options: {
       if (isIgnoredPath(relPath, config.ignore_paths)) {
         continue
       }
-      const owner = resolveOwningIndex(relPath)
+      const owner = resolveOwningIndex(relPath, config.zones)
       if (owner !== indexFile) {
         continue
       }

@@ -17,3 +17,4 @@ tsconfig
 worktree
 YYMMDDHHmm
 zthxxx
+gemini

@@ -881,6 +881,173 @@ export function resolveApplicableIndexes(options: {
   }
 }
 
+// ---- SessionStart Hook 索引渲染与多端输出格式化 ----
+
+export type HookOutputFormat = 'claude' | 'codex' | 'agy' | 'plain'
+
+const MD_INLINE_LINK_RE = /\[([^\]]+)\]\(([^)\s]+)\)/g
+
+function expandTildePath(rawPath: string, homeDir: string): string {
+  if (rawPath === '~') {
+    return homeDir
+  }
+  if (rawPath.startsWith('~/')) {
+    return path.join(homeDir, rawPath.slice(2))
+  }
+  return rawPath
+}
+
+function toDisplayPath(absPath: string, homeDir: string): string {
+  const normalizedHome = path.resolve(homeDir)
+  const normalizedAbs = path.resolve(absPath)
+  if (normalizedAbs === normalizedHome) {
+    return '~'
+  }
+  if (normalizedAbs.startsWith(`${normalizedHome}${path.sep}`)) {
+    return `~/${normalizedAbs.slice(normalizedHome.length + 1).split(path.sep).join('/')}`
+  }
+  return normalizedAbs
+}
+
+/** 将索引正文里的相对链接改写为带 ~/ 或绝对路径的可直接读取路径，减少模型路径拼接成本 */
+export function rewriteIndexRelativeLinks(markdown: string, indexAbsPath: string, homeDir: string): string {
+  const indexDir = path.dirname(indexAbsPath)
+  return markdown.replace(MD_INLINE_LINK_RE, (full, label: string, target: string) => {
+    if (
+      EXTERNAL_OR_NON_REL_RE.test(target)
+      || target.startsWith('/')
+      || target.startsWith('~')
+      || target.startsWith('#')
+      || hasPlaceholder(target)
+    ) {
+      return full
+    }
+    const [filePart, anchorPart] = target.split('#')
+    if (!filePart) {
+      return full
+    }
+    const resolvedAbs = path.resolve(indexDir, filePart)
+    const displayTarget = toDisplayPath(resolvedAbs, homeDir)
+    return `[${label}](${anchorPart ? `${displayTarget}#${anchorPart}` : displayTarget})`
+  })
+}
+
+export interface MultiRepoIndexContext {
+  text: string
+  reposLoaded: number
+  indexCount: number
+}
+
+/** 聚合一个或多个知识经验仓库在本机适用的全部 INDEX.md，用于 SessionStart 自动注入 */
+export function renderMultiRepoIndexContext(options: {
+  repoRoots: readonly string[]
+  device?: DeviceContext
+  zones?: readonly IndexZone[]
+}): MultiRepoIndexContext {
+  const device = options.device ?? defaultDeviceContext()
+  const pathExists = device.pathExists ?? (absPath => fs.existsSync(absPath))
+  const sections: string[] = []
+  let reposLoaded = 0
+  let indexCount = 0
+
+  for (const rawRepo of options.repoRoots) {
+    const repoRoot = path.resolve(expandTildePath(rawRepo, device.homeDir))
+    if (!pathExists(repoRoot)) {
+      continue
+    }
+    const res = resolveApplicableIndexes({
+      repoRoot,
+      device,
+      zones: options.zones,
+    })
+    if (res.indexes.length === 0) {
+      continue
+    }
+    reposLoaded += 1
+    const repoDisplay = toDisplayPath(res.repoRoot, device.homeDir)
+    const tagsDisplay = res.activeTags.length > 0 ? res.activeTags.join(', ') : '(none)'
+    const lines: string[] = [
+      `## Repository: ${path.basename(res.repoRoot)} (${repoDisplay})`,
+      `host: ${res.hostname} (${res.platform}) | tags: ${tagsDisplay}`,
+    ]
+    for (const item of res.indexes) {
+      const label = item.scope === 'top' ? 'top' : `${item.scope}:${item.scopeName}`
+      const rawContent = fs.readFileSync(item.absPath, 'utf8').trimEnd()
+      const rewritten = rewriteIndexRelativeLinks(rawContent, item.absPath, device.homeDir)
+      lines.push(`\n### ${item.relPath} [${label}]`)
+      lines.push(rewritten)
+      indexCount += 1
+    }
+    sections.push(lines.join('\n'))
+  }
+
+  if (sections.length === 0) {
+    return { text: '', reposLoaded: 0, indexCount: 0 }
+  }
+
+  const header = [
+    '[patchouli-go] 本机适用的知识经验仓库索引已由 SessionStart Hook 自动注入 (含顶层、设备分组与本机差异层)。',
+    '- 任务命中下方任一读取条件时，直接按链接路径读取目标文档，无需重复阅读仓库 AGENTS.md、运行 indexes.ts 或扫描目录。',
+    '- `board/` 讨论板仅在用户明确指明路径时读取，严禁主动列出或扫描 `board/`。',
+  ].join('\n')
+
+  return {
+    text: `${header}\n\n${sections.join('\n\n')}`,
+    reposLoaded,
+    indexCount,
+  }
+}
+
+export function detectHookFormatFromStdin(stdinText: string): Exclude<HookOutputFormat, 'plain'> | null {
+  const trimmed = stdinText.trim()
+  if (!trimmed) {
+    return null
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>
+    if (typeof parsed !== 'object' || parsed === null) {
+      return null
+    }
+    if ('hookEventName' in parsed || 'conversationId' in parsed) {
+      return 'agy'
+    }
+    if ('hook_event_name' in parsed || 'session_id' in parsed) {
+      return 'claude'
+    }
+  }
+  catch {
+    return null
+  }
+  return null
+}
+
+/** 将索引正文封装为对应 Coding Agent 客户端的 SessionStart Hook 输出协议 */
+export function formatSessionStartHookOutput(format: HookOutputFormat, contextText: string): string {
+  if (!contextText.trim()) {
+    return format === 'plain' ? '' : '{}'
+  }
+  if (format === 'plain') {
+    return contextText
+  }
+  if (format === 'agy') {
+    return JSON.stringify({
+      injectSteps: [
+        {
+          systemMessage: {
+            systemMessage: contextText,
+          },
+        },
+      ],
+    })
+  }
+  return JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: 'SessionStart',
+      additionalContext: contextText,
+    },
+  })
+}
+
 // ---- Commit Trailer 构造 ----
 
 export function detectAgentSession(env: Record<string, string | undefined>): string | null {

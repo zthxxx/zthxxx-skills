@@ -17,13 +17,21 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { inferInstalledRepoRoot } from '../../skills/patchouli-go/scripts/indexes'
 import { initConfigFile } from '../../skills/patchouli-go/scripts/init-config'
 import {
+  applyClientHookInstall,
+  buildHookCommand,
+} from '../../skills/patchouli-go/scripts/install-client-hooks'
+import {
   appendCommitTrailers,
   DEFAULT_CONFIG,
+  detectHookFormatFromStdin,
+  formatSessionStartHookOutput,
   lintRepository,
   loadConfigFromSnapshot,
   parsePatchouliYaml,
+  renderMultiRepoIndexContext,
   resolveApplicableIndexes,
   resolveDeviceTags,
+  rewriteIndexRelativeLinks,
   runLint,
   slugifyGitHubHeading,
 } from '../../skills/patchouli-go/scripts/lib'
@@ -414,5 +422,97 @@ describe('indexes.ts 本机适用索引范围解析', () => {
     expect(catOut).toContain('- top-item')
     expect(catOut).toContain('=== hosts/devbox-common/rules/INDEX.md [tag:devbox-common]')
     expect(catOut).toContain('- devbox-item')
+  })
+})
+
+describe('session-start-hook 与客户端 Hook 安装器', () => {
+  test('rewriteIndexRelativeLinks 将索引中的相对链接解析为可直接读取的 ~/ 路径', () => {
+    const out = rewriteIndexRelativeLinks(
+      '- 规则 A → [tool.md](tool.md)\n- 规则 B → [sub.md](topic/sub.md#sec)\n- 外链 → [web](https://example.com)',
+      '/Users/demo/kb/rules/INDEX.md',
+      '/Users/demo',
+    )
+    expect(out).toContain('[tool.md](~/kb/rules/tool.md)')
+    expect(out).toContain('[sub.md](~/kb/rules/topic/sub.md#sec)')
+    expect(out).toContain('[web](https://example.com)')
+  })
+
+  test('renderMultiRepoIndexContext 与 session-start-hook.ts 支持三端输出协议与缺仓 fail-open', async () => {
+    const fakeHome = makeTempDir('patchouli-hook-home-')
+    const repoA = path.join(fakeHome, 'repo-a')
+    fs.mkdirSync(path.join(repoA, 'rules'), { recursive: true })
+    fs.mkdirSync(path.join(repoA, 'hosts/devbox-common/rules'), { recursive: true })
+    fs.writeFileSync(
+      path.join(repoA, 'patchouli-go.yaml'),
+      '# yaml-language-server: $schema=./s.json\nhost_tags:\n  devbox-common:\n    os: [linux]\n',
+    )
+    fs.writeFileSync(path.join(repoA, 'rules/INDEX.md'), '# Top\n- Read [foo.md](foo.md)\n')
+    fs.writeFileSync(path.join(repoA, 'hosts/devbox-common/rules/INDEX.md'), '# Devbox\n- Read [bar.md](bar.md)\n')
+
+    const rendered = renderMultiRepoIndexContext({
+      repoRoots: ['~/repo-a', '~/does-not-exist'],
+      device: makeDevice({ homeDir: fakeHome, hostname: 'dev-01', platform: 'linux', pathExists: p => fs.existsSync(p) }),
+    })
+    expect(rendered.reposLoaded).toBe(1)
+    expect(rendered.indexCount).toBe(2)
+    expect(rendered.text).toContain('[foo.md](~/repo-a/rules/foo.md)')
+    expect(rendered.text).toContain('[bar.md](~/repo-a/hosts/devbox-common/rules/bar.md)')
+
+    expect(detectHookFormatFromStdin('{"hook_event_name":"SessionStart"}')).toBe('claude')
+    expect(detectHookFormatFromStdin('{"hookEventName":"SessionStart","conversationId":"1"}')).toBe('agy')
+
+    const claudeJson = JSON.parse(formatSessionStartHookOutput('claude', rendered.text))
+    expect(claudeJson.hookSpecificOutput.hookEventName).toBe('SessionStart')
+    expect(claudeJson.hookSpecificOutput.additionalContext).toContain('repo-a')
+
+    const agyJson = JSON.parse(formatSessionStartHookOutput('agy', rendered.text))
+    expect(agyJson.injectSteps[0].systemMessage.systemMessage).toContain('repo-a')
+
+    const skillScriptsDir = path.resolve(import.meta.dir, '../../skills/patchouli-go/scripts')
+    const cliOut = await $`bun ${path.join(skillScriptsDir, 'session-start-hook.ts')} --repo ${repoA} --repo /nonexistent/kb --format agy --platform linux --hostname dev-01`
+      .quiet()
+      .text()
+    const parsedCli = JSON.parse(cliOut)
+    expect(parsedCli.injectSteps[0].systemMessage.systemMessage).toContain('hosts/devbox-common/rules/INDEX.md')
+  })
+
+  test('install-client-hooks.ts 幂等合并三端配置并保留既有 hooks，支持卸载', () => {
+    const fakeHome = makeTempDir('patchouli-inst-home-')
+    const scriptPath = path.join(fakeHome, 'kb/.agents/skills/patchouli-go/scripts/session-start-hook.ts')
+
+    fs.mkdirSync(path.join(fakeHome, '.claude'), { recursive: true })
+    fs.writeFileSync(
+      path.join(fakeHome, '.claude/settings.json'),
+      JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'echo orca' }] }] } }, null, 2),
+    )
+    fs.mkdirSync(path.join(fakeHome, '.gemini/config'), { recursive: true })
+    fs.writeFileSync(
+      path.join(fakeHome, '.gemini/config/hooks.json'),
+      JSON.stringify({ 'orca-status': { Stop: [{ type: 'command', command: 'echo orca' }] } }, null, 2),
+    )
+
+    const cmd = buildHookCommand({ scriptPath, format: 'claude', repos: ['~/kb-a', '~/kb-b'], homeDir: fakeHome })
+    expect(cmd).toContain('--format claude --repo ~/kb-a --repo ~/kb-b')
+
+    const r1 = applyClientHookInstall({ client: 'claude', repos: ['~/kb-a'], scriptPath, homeDir: fakeHome })
+    expect(r1.changed).toBe(true)
+    const r2 = applyClientHookInstall({ client: 'claude', repos: ['~/kb-a'], scriptPath, homeDir: fakeHome })
+    expect(r2.changed).toBe(false)
+
+    const claudeCfg = JSON.parse(fs.readFileSync(path.join(fakeHome, '.claude/settings.json'), 'utf8'))
+    expect(claudeCfg.hooks.SessionStart).toHaveLength(2)
+    expect(claudeCfg.hooks.SessionStart[0].hooks[0].command).toBe('echo orca')
+    expect(claudeCfg.hooks.SessionStart[1].matcher).toBe('startup|resume|clear|compact')
+
+    const agyRes = applyClientHookInstall({ client: 'agy', repos: ['~/kb-a'], scriptPath, homeDir: fakeHome })
+    expect(agyRes.changed).toBe(true)
+    const agyCfg = JSON.parse(fs.readFileSync(path.join(fakeHome, '.gemini/config/hooks.json'), 'utf8'))
+    expect(agyCfg['orca-status']).toBeDefined()
+    expect(agyCfg['patchouli-go'].SessionStart[0].command).toContain('--format agy')
+
+    const removed = applyClientHookInstall({ client: 'claude', repos: [], scriptPath, homeDir: fakeHome, uninstall: true })
+    expect(removed.changed).toBe(true)
+    const claudeAfter = JSON.parse(fs.readFileSync(path.join(fakeHome, '.claude/settings.json'), 'utf8'))
+    expect(claudeAfter.hooks.SessionStart).toHaveLength(1)
   })
 })

@@ -64,10 +64,33 @@ bun <skill-dir>/scripts/init-config.ts
 ```markdown
 ## 知识经验仓库
 
-开始任务时，按需查阅以下知识经验仓库的入口 (`AGENTS.md`)，运行其中的索引命令读取本机适用的规则与经验索引，命中读取条件后再展开具体文档：
+若当前会话已由启动 Hook 自动注入本机索引，任务命中触发条件时直接按链接路径读取对应文档；
+若未注入或上下文压缩后丢失索引，再查阅以下知识经验仓库的入口 (`AGENTS.md`) 并运行其中的索引命令：
 
 - <仓库说明>：`~/<知识经验仓库路径>/AGENTS.md`
 ```
 
 - 若本机同时维护多份全局入口副本 (例如同步复制到不同客户端目录)，仅维护唯一来源文件再同步
-- 写入后在任意业务项目目录验证：Agent 调用受管工具前能通过仓库入口与 `indexes.ts` 找到并遵守对应规则，且仓库全量 lint 通过
+
+
+## 配置客户端 SessionStart 自动注入 Hook (推荐)
+
+为了让各 Coding Agent 在会话启动时像加载 skills description 一样零 tool call 感知本机适用的全部索引，
+可运行安装脚本将 `scripts/session-start-hook.ts` 幂等接入客户端全局 Hook 配置 (保留既有 hooks，首次改动自动备份)：
+
+```bash
+bun <skill-dir>/scripts/install-client-hooks.ts \
+  --client all \
+  --repo ~/<知识经验仓库1> \
+  --repo ~/<知识经验仓库2>
+```
+
+各客户端适配协议与说明：
+
+- **Claude Code** (`~/.claude/settings.json`)：注册 `SessionStart` (`matcher: "startup|resume|clear|compact"`)，
+  输出 `hookSpecificOutput.additionalContext`，启动与压缩后均自动重注入
+- **Codex CLI** (`~/.codex/hooks.json`)：注册 `SessionStart` (`matcher: "startup|resume|clear|compact"`)，
+  与 Claude Code 共用同款 JSON 输出；首次新增后需在 Codex 中经 `/hooks` 确认信任
+- **Antigravity CLI** (`~/.gemini/config/hooks.json`)：在 `"patchouli-go"` 下注册 `SessionStart`，
+  输出 `injectSteps[].systemMessage.systemMessage`；会话压缩后由全局 `AGENTS.md` 兜底
+- 写入后在任意业务项目目录验证：启动全新会话确认无需首轮多次 tool call 即可直接命中对应规则或经验，且仓库全量 lint 通过

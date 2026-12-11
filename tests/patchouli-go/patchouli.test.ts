@@ -29,6 +29,7 @@ import {
   lintRepository,
   loadConfigFromSnapshot,
   loadUserReposConfig,
+  loadUserReposConfigStrict,
   parsePatchouliYaml,
   renderMultiRepoIndexContext,
   resolveApplicableIndexes,
@@ -472,29 +473,51 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
     expect(agyJson.injectSteps[0].systemMessage.systemMessage).toContain('repo-a')
 
     const skillScriptsDir = path.resolve(import.meta.dir, '../../plugins/patchouli-go/skills/patchouli-go/scripts')
-    const cliOut = await $`bun ${path.join(skillScriptsDir, 'session-start-hook.ts')} --repo ${repoA} --repo /nonexistent/kb --format agy --platform linux --hostname dev-01`
+    const cfgPath = defaultUserConfigPath(fakeHome, {})
+    saveUserReposConfig([repoA], cfgPath, fakeHome)
+    const cliOut = await $`bun ${path.join(skillScriptsDir, 'session-start-hook.ts')} --config ${cfgPath} --format agy --platform linux --hostname dev-01`
+      .env({ ...process.env, HOME: fakeHome })
       .quiet()
       .text()
     const parsedCli = JSON.parse(cliOut)
     expect(parsedCli.injectSteps[0].systemMessage.systemMessage).toContain('hosts/devbox-common/rules/INDEX.md')
   })
 
-  test('用户级仓库注册表 (~/.config/patchouli-go/config.yaml) 与 register.ts / session-start-hook.ts 联动', async () => {
+  test('固定全局配置 (~/.config/patchouli-go/patchouli-go.yaml) 缺失、为空或目录不存在时严格报错，合规时正常注入', async () => {
     const fakeHome = makeTempDir('patchouli-reg-home-')
     const repoDir = path.join(fakeHome, 'kb-one')
     fs.mkdirSync(path.join(repoDir, 'rules'), { recursive: true })
     fs.writeFileSync(path.join(repoDir, 'rules/INDEX.md'), '# One\n- Rule -> [a.md](a.md)\n')
 
     const cfgPath = defaultUserConfigPath(fakeHome, {})
-    expect(cfgPath).toBe(path.join(fakeHome, '.config/patchouli-go/config.yaml'))
+    expect(cfgPath).toBe(path.join(fakeHome, '.config/patchouli-go/patchouli-go.yaml'))
     expect(loadUserReposConfig(cfgPath)).toEqual([])
-
-    const saved = saveUserReposConfig([repoDir, repoDir], cfgPath, fakeHome)
-    expect(saved).toEqual(['~/kb-one'])
-    expect(loadUserReposConfig(cfgPath)).toEqual(['~/kb-one'])
 
     const skillScriptsDir = path.resolve(import.meta.dir, '../../plugins/patchouli-go/skills/patchouli-go/scripts')
     const envWithFakeHome = { ...process.env, HOME: fakeHome }
+
+    // 1. 配置文件不存在 -> 报错 exit 1
+    const missingRes = await $`bun ${path.join(skillScriptsDir, 'session-start-hook.ts')} --config ${cfgPath} --format claude`
+      .env(envWithFakeHome)
+      .nothrow()
+      .quiet()
+    expect(missingRes.exitCode).toBe(1)
+    expect(missingRes.stderr.toString()).toContain('缺少全局配置文件')
+
+    // 2. 指向不存在的仓库目录 -> 报错 exit 1
+    saveUserReposConfig(['~/missing-repo'], cfgPath, fakeHome)
+    const badPathCheck = loadUserReposConfigStrict({ configPath: cfgPath, homeDir: fakeHome })
+    expect(badPathCheck.error).toContain('missing-repo')
+    const badPathRes = await $`bun ${path.join(skillScriptsDir, 'session-start-hook.ts')} --config ${cfgPath} --format claude`
+      .env(envWithFakeHome)
+      .nothrow()
+      .quiet()
+    expect(badPathRes.exitCode).toBe(1)
+    expect(badPathRes.stderr.toString()).toContain('missing-repo')
+
+    // 3. 写入真实仓库后 -> exit 0 并正确注入 (命令不传 --repo)
+    saveUserReposConfig([repoDir, repoDir], cfgPath, fakeHome)
+    expect(loadUserReposConfig(cfgPath)).toEqual(['~/kb-one'])
     await $`bun ${path.join(skillScriptsDir, 'register.ts')} add ${repoDir} --config ${cfgPath}`.env(envWithFakeHome).quiet()
     const hookOut = await $`bun ${path.join(skillScriptsDir, 'session-start-hook.ts')} --config ${cfgPath} --format claude`
       .env(envWithFakeHome)
@@ -504,11 +527,18 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
     expect(parsed.hookSpecificOutput.additionalContext).toContain('Repository: kb-one')
     expect(parsed.hookSpecificOutput.additionalContext).toContain('[a.md](~/kb-one/rules/a.md)')
 
+    // 4. 移除后 repos 为空 -> 报错 exit 1
     await $`bun ${path.join(skillScriptsDir, 'register.ts')} remove ${repoDir} --config ${cfgPath}`.env(envWithFakeHome).quiet()
     expect(loadUserReposConfig(cfgPath)).toEqual([])
+    const emptyRes = await $`bun ${path.join(skillScriptsDir, 'session-start-hook.ts')} --config ${cfgPath} --format claude`
+      .env(envWithFakeHome)
+      .nothrow()
+      .quiet()
+    expect(emptyRes.exitCode).toBe(1)
+    expect(emptyRes.stderr.toString()).toContain('repos 列表为空')
   })
 
-  test('install-client-hooks.ts 幂等合并三端配置并保留既有 hooks，支持卸载', () => {
+  test('install-client-hooks.ts 生成不带 --repo 参数的命令并幂等合并配置，支持卸载', () => {
     const fakeHome = makeTempDir('patchouli-inst-home-')
     const scriptPath = path.join(fakeHome, 'kb/.agents/skills/patchouli-go/scripts/session-start-hook.ts')
 
@@ -523,12 +553,13 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
       JSON.stringify({ 'orca-status': { Stop: [{ type: 'command', command: 'echo orca' }] } }, null, 2),
     )
 
-    const cmd = buildHookCommand({ scriptPath, format: 'claude', repos: ['~/kb-a', '~/kb-b'], homeDir: fakeHome })
-    expect(cmd).toContain('--format claude --repo ~/kb-a --repo ~/kb-b')
+    const cmd = buildHookCommand({ scriptPath, format: 'claude', homeDir: fakeHome })
+    expect(cmd).toContain('--format claude')
+    expect(cmd).not.toContain('--repo')
 
-    const r1 = applyClientHookInstall({ client: 'claude', repos: ['~/kb-a'], scriptPath, homeDir: fakeHome })
+    const r1 = applyClientHookInstall({ client: 'claude', scriptPath, homeDir: fakeHome })
     expect(r1.changed).toBe(true)
-    const r2 = applyClientHookInstall({ client: 'claude', repos: ['~/kb-a'], scriptPath, homeDir: fakeHome })
+    const r2 = applyClientHookInstall({ client: 'claude', scriptPath, homeDir: fakeHome })
     expect(r2.changed).toBe(false)
 
     const claudeCfg = JSON.parse(fs.readFileSync(path.join(fakeHome, '.claude/settings.json'), 'utf8'))
@@ -536,13 +567,13 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
     expect(claudeCfg.hooks.SessionStart[0].hooks[0].command).toBe('echo orca')
     expect(claudeCfg.hooks.SessionStart[1].matcher).toBe('startup|resume|clear|compact')
 
-    const agyRes = applyClientHookInstall({ client: 'agy', repos: ['~/kb-a'], scriptPath, homeDir: fakeHome })
+    const agyRes = applyClientHookInstall({ client: 'agy', scriptPath, homeDir: fakeHome })
     expect(agyRes.changed).toBe(true)
     const agyCfg = JSON.parse(fs.readFileSync(path.join(fakeHome, '.gemini/config/hooks.json'), 'utf8'))
     expect(agyCfg['orca-status']).toBeDefined()
     expect(agyCfg['patchouli-go'].SessionStart[0].command).toContain('--format agy')
 
-    const removed = applyClientHookInstall({ client: 'claude', repos: [], scriptPath, homeDir: fakeHome, uninstall: true })
+    const removed = applyClientHookInstall({ client: 'claude', scriptPath, homeDir: fakeHome, uninstall: true })
     expect(removed.changed).toBe(true)
     const claudeAfter = JSON.parse(fs.readFileSync(path.join(fakeHome, '.claude/settings.json'), 'utf8'))
     expect(claudeAfter.hooks.SessionStart).toHaveLength(1)

@@ -1,13 +1,13 @@
 #!/usr/bin/env bun
 /**
- * patchouli-go 客户端 SessionStart Hook 幂等安装脚本
+ * patchouli-go 客户端 SessionStart Hook 幂等安装脚本 (过渡/无插件钩子客户端兜底)
  *
  * 需求：将 session-start-hook.ts 幂等接入本机的 Claude Code (~/.claude/settings.json)、
- *   Codex CLI (~/.codex/hooks.json) 或 Antigravity CLI (~/.gemini/config/hooks.json)，
- *   不破坏既有 hooks (如 Orca)，首次修改自动备份，支持 --dry-run 与 --uninstall
+ *   Codex CLI (~/.codex/hooks.json) 或 Antigravity CLI (~/.gemini/config/hooks.json)；
+ *   Hook 命令不携带仓库列表，统一从固定全局配置 ~/.config/patchouli-go/patchouli-go.yaml 读取
  *
  * 用法：
- *   bun <skill-dir>/scripts/install-client-hooks.ts --client claude|codex|agy|all --repo <dir1> [--repo <dir2> ...] [--dry-run] [--uninstall]
+ *   bun <skill-dir>/scripts/install-client-hooks.ts --client claude|codex|agy|all [--dry-run] [--uninstall]
  */
 
 import fs from 'node:fs'
@@ -22,7 +22,6 @@ const SINGLE_QUOTE_RE = /'/g
 
 interface InstallCliArgs {
   clients: SupportedClient[]
-  repos: string[]
   scriptPath: string
   homeDir: string
   dryRun: boolean
@@ -52,14 +51,10 @@ function toTildePath(absOrRaw: string, homeDir: string): string {
 export function buildHookCommand(options: {
   scriptPath: string
   format: SupportedClient
-  repos: readonly string[]
   homeDir: string
 }): string {
   const scriptDisplay = toTildePath(options.scriptPath, options.homeDir)
-  const repoFlags = options.repos
-    .map(r => `--repo ${shellQuote(toTildePath(r, options.homeDir))}`)
-    .join(' ')
-  return `bun ${shellQuote(scriptDisplay)} --format ${options.format} ${repoFlags}`.trim()
+  return `bun ${shellQuote(scriptDisplay)} --format ${options.format}`
 }
 
 function isPatchouliEntry(entry: unknown): boolean {
@@ -154,7 +149,6 @@ function readJsonOrEmpty(filePath: string): Record<string, unknown> {
 
 export function applyClientHookInstall(options: {
   client: SupportedClient
-  repos: readonly string[]
   scriptPath: string
   homeDir: string
   dryRun?: boolean
@@ -167,7 +161,6 @@ export function applyClientHookInstall(options: {
     : buildHookCommand({
         scriptPath: options.scriptPath,
         format: options.client,
-        repos: options.repos,
         homeDir: options.homeDir,
       })
 
@@ -196,7 +189,6 @@ export function applyClientHookInstall(options: {
 function parseArgs(argv: readonly string[]): InstallCliArgs {
   const args: InstallCliArgs = {
     clients: [],
-    repos: [],
     scriptPath: path.join(import.meta.dir, 'session-start-hook.ts'),
     homeDir: os.homedir(),
     dryRun: false,
@@ -213,9 +205,6 @@ function parseArgs(argv: readonly string[]): InstallCliArgs {
       else if (val === 'claude' || val === 'codex' || val === 'agy') {
         args.clients.push(val)
       }
-    }
-    else if (a === '--repo' && argv[i + 1]) {
-      args.repos.push(argv[++i]!)
     }
     else if (a === '--script' && argv[i + 1]) {
       args.scriptPath = argv[++i]!
@@ -239,19 +228,20 @@ function parseArgs(argv: readonly string[]): InstallCliArgs {
 
 if (import.meta.main) {
   const parsed = parseArgs(process.argv.slice(2))
-  if (parsed.help || parsed.clients.length === 0 || (!parsed.uninstall && parsed.repos.length === 0)) {
+  if (parsed.help || parsed.clients.length === 0) {
     console.log([
       'patchouli-go install-client-hooks: 为本地 Coding Agent 客户端幂等配置 SessionStart 索引注入 Hook',
       '',
       '用法:',
-      '  bun install-client-hooks.ts --client claude|codex|agy|all --repo <dir1> [--repo <dir2> ...] [--dry-run] [--uninstall]',
+      '  bun install-client-hooks.ts --client claude|codex|agy|all [--dry-run] [--uninstall]',
       '',
       '选项:',
       '  --client <c>    目标客户端 (claude / codex / agy / all)，可重复指定',
-      '  --repo <dir>    要注入的知识经验仓库路径，可重复指定',
       '  --script <path> 指定 hook 命令调用的 session-start-hook.ts 路径 (默认为本脚本同目录)',
       '  --dry-run       仅预览变更，不写入磁盘',
       '  --uninstall     从指定客户端配置中移除 patchouli-go Hook',
+      '',
+      '仓库列表统一读取 ~/.config/patchouli-go/patchouli-go.yaml (用 register.ts add 维护)',
     ].join('\n'))
     process.exit(parsed.help ? 0 : 1)
   }
@@ -259,7 +249,6 @@ if (import.meta.main) {
   for (const client of parsed.clients) {
     const res = applyClientHookInstall({
       client,
-      repos: parsed.repos,
       scriptPath: parsed.scriptPath,
       homeDir: parsed.homeDir,
       dryRun: parsed.dryRun,

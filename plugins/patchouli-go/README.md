@@ -29,8 +29,8 @@ agy plugin install https://github.com/zthxxx/zthxxx-skills/tree/main/plugins/pat
 
 ## Register Local Repositories
 
-The plugin hooks stay completely decoupled from private repository paths.
-After installing the plugin, register the knowledge-experience repositories on the current machine (stored in `~/.config/patchouli-go/config.yaml`):
+The plugin hooks stay completely decoupled from private repository paths and take no repository arguments on the command line.
+After installing the plugin, register the knowledge-experience repositories on the current machine in the fixed global config `~/.config/patchouli-go/patchouli-go.yaml`:
 
 ```bash
 bun <plugin-dir>/skills/patchouli-go/scripts/register.ts add \
@@ -38,6 +38,7 @@ bun <plugin-dir>/skills/patchouli-go/scripts/register.ts add \
   ~/<knowledge-repo-2>
 ```
 
-At every session start (and after compaction where supported), the bundled `SessionStart` hook reads `~/.config/patchouli-go/config.yaml`, resolves each repository's applicable top-level, `hosts/<tag>/`, and `hosts/<hostname>/` indexes, rewrites relative links to direct `~/` paths, and injects them into context.
+At every session start (and after compaction where supported), the bundled `SessionStart` hook reads `~/.config/patchouli-go/patchouli-go.yaml`, resolves each repository's applicable top-level, `hosts/<tag>/`, and `hosts/<hostname>/` indexes, rewrites relative links to direct `~/` paths, and injects them into context.
+If `~/.config/patchouli-go/patchouli-go.yaml` is missing, has an empty `repos` list, or points to a non-existent directory, the hook exits non-zero with a clear error message prompting you to configure it (or uninstall the plugin on machines that do not use knowledge-experience repositories).
 Uninstalling the plugin cleanly removes its hooks and skill together.
 

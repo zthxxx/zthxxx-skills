@@ -2,7 +2,7 @@
 /**
  * patchouli-go 用户级知识经验仓库注册脚本
  *
- * 需求：维护本机 ~/.config/patchouli-go/config.yaml 中的知识经验仓库列表，
+ * 需求：维护本机 ~/.config/patchouli-go/patchouli-go.yaml 中的知识经验仓库列表，
  *   让插件自带的静态 SessionStart Hook 无需耦合任何私有仓库路径即可自动发现并注入本机全部索引
  *
  * 用法：

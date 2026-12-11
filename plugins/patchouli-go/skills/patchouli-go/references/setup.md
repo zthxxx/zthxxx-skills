@@ -83,7 +83,7 @@ bun <skill-dir>/scripts/init-config.ts
    - Claude Code：`claude plugin marketplace add zthxxx/zthxxx-skills && claude plugin install patchouli-go@zthxxx-skills`
    - Codex CLI：`codex plugin marketplace add zthxxx/zthxxx-skills && codex plugin add patchouli-go@zthxxx-skills`
    - Antigravity CLI：`agy plugin install https://github.com/zthxxx/zthxxx-skills/tree/main/plugins/patchouli-go`
-2. **在本机注册需要自动注入的知识经验仓库** (写入 `~/.config/patchouli-go/config.yaml`，与插件本体完全解耦)：
+2. **在本机注册需要自动注入的知识经验仓库** (写入固定全局配置 `~/.config/patchouli-go/patchouli-go.yaml`，Hook 命令不传仓库列表；若该文件缺失、为空或指向不存在的目录，Hook 将明确报错提醒用户配置或卸载插件)：
 
 ```bash
 bun <skill-dir>/scripts/register.ts add \

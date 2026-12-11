@@ -915,10 +915,98 @@ export function defaultUserConfigPath(
 ): string {
   const xdg = env.XDG_CONFIG_HOME?.trim()
   const baseDir = xdg ? expandTildePath(xdg, homeDir) : path.join(homeDir, '.config')
-  return path.join(baseDir, 'patchouli-go', 'config.yaml')
+  return path.join(baseDir, 'patchouli-go', 'patchouli-go.yaml')
 }
 
-/** 读取用户级仓库注册表 (~/.config/patchouli-go/config.yaml)，缺失或解析失败时返回空列表 */
+export interface UserReposLoadResult {
+  configPath: string
+  repos: string[]
+  error?: string
+}
+
+/** 严格读取全局用户配置 (~/.config/patchouli-go/patchouli-go.yaml)，缺失、格式无效或仓库目录不存在时返回明确错误 */
+export function loadUserReposConfigStrict(options?: {
+  configPath?: string
+  homeDir?: string
+  pathExists?: (absPath: string) => boolean
+}): UserReposLoadResult {
+  const homeDir = options?.homeDir ?? os.homedir()
+  const configPath = options?.configPath ?? defaultUserConfigPath(homeDir)
+  const pathExists = options?.pathExists ?? (absPath => fs.existsSync(absPath))
+
+  if (!pathExists(configPath)) {
+    return {
+      configPath,
+      repos: [],
+      error: [
+        `[patchouli-go] 缺少全局配置文件: ${configPath}`,
+        '请创建该文件并配置 repos 列表，或运行 register.ts 注册本机知识经验仓库：',
+        '  repos:',
+        '    - ~/Project/Markdown/<your-knowledge-repo>',
+        '如果当前设备不需要知识经验仓库，请卸载 patchouli-go 插件或停用该 Hook。',
+      ].join('\n'),
+    }
+  }
+
+  let parsed: unknown
+  try {
+    const raw = fs.readFileSync(configPath, 'utf8')
+    parsed = Bun.YAML.parse(raw)
+  }
+  catch (err) {
+    return {
+      configPath,
+      repos: [],
+      error: `[patchouli-go] 全局配置文件 YAML 解析失败 (${configPath}): ${err instanceof Error ? err.message : String(err)}`,
+    }
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return {
+      configPath,
+      repos: [],
+      error: `[patchouli-go] 全局配置文件内容无效 (${configPath})：必须包含非空的 repos 列表。`,
+    }
+  }
+
+  const rawRepos = (parsed as Record<string, unknown>).repos
+  if (!Array.isArray(rawRepos)) {
+    return {
+      configPath,
+      repos: [],
+      error: `[patchouli-go] 全局配置文件缺少 repos 数组字段 (${configPath})。`,
+    }
+  }
+
+  const repos = rawRepos
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .map(item => item.trim())
+
+  if (repos.length === 0) {
+    return {
+      configPath,
+      repos: [],
+      error: `[patchouli-go] 全局配置文件中的 repos 列表为空 (${configPath})，请至少配置一个知识经验仓库路径，或卸载 patchouli-go 插件。`,
+    }
+  }
+
+  const missing = repos.filter(r => !pathExists(path.resolve(expandTildePath(r, homeDir))))
+  if (missing.length > 0) {
+    return {
+      configPath,
+      repos,
+      error: [
+        `[patchouli-go] 全局配置文件 (${configPath}) 中存在本地找不到的知识经验仓库目录：`,
+        ...missing.map(m => `  - ${m}`),
+        '请检查路径、克隆对应仓库，或使用 register.ts remove 移除无效条目。',
+      ].join('\n'),
+    }
+  }
+
+  return { configPath, repos }
+}
+
+/** 读取用户级仓库注册表 (~/.config/patchouli-go/patchouli-go.yaml)，缺失或解析失败时返回空列表 (供 register.ts 增量编辑使用) */
 export function loadUserReposConfig(configPath = defaultUserConfigPath()): string[] {
   if (!fs.existsSync(configPath)) {
     return []
@@ -942,7 +1030,7 @@ export function loadUserReposConfig(configPath = defaultUserConfigPath()): strin
   }
 }
 
-/** 写入用户级仓库注册表 (~/.config/patchouli-go/config.yaml)，路径自动归约为 ~/ 写法并去重 */
+/** 写入用户级仓库注册表 (~/.config/patchouli-go/patchouli-go.yaml)，路径自动归约为 ~/ 写法并去重 */
 export function saveUserReposConfig(
   repos: readonly string[],
   configPath = defaultUserConfigPath(),
@@ -964,7 +1052,7 @@ export function saveUserReposConfig(
 
   fs.mkdirSync(path.dirname(configPath), { recursive: true })
   const lines = [
-    '# patchouli-go 本机已注册的知识经验仓库列表 (供插件 SessionStart Hook 自动注入索引)',
+    '# patchouli-go 全局配置：本机需要由 SessionStart Hook 自动注入索引的知识经验仓库列表',
     normalized.length > 0 ? 'repos:' : 'repos: []',
     ...normalized.map(r => `  - ${r}`),
     '',

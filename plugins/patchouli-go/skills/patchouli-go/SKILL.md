@@ -122,7 +122,7 @@ description: 跨项目、跨设备、多 Agent 协同、Agent 与人协作的知
 全局入口与知识经验仓库之间采用跨客户端兼容的分层下钻与启动自动注入机制 (不依赖特定客户端的 `@` 展开语法)，运转方式与 Coding Agent 加载 skills 的 description 一致：
 
 1. **插件自带 `SessionStart` Hook 自动注入本机索引 (推荐)**：通过各客户端原生插件安装 `patchouli-go`
-   (自带独立 `hooks/hooks.json` 与 `hooks.json`，不修改客户端全局单一配置文件)，并运行 `scripts/register.ts add` 将本机知识经验仓库登记到 `~/.config/patchouli-go/config.yaml`。
+   (自带独立 `hooks/hooks.json` 与 `hooks.json`，命令不传仓库参数、不修改客户端全局单一配置文件)，并运行 `scripts/register.ts add` 将本机知识经验仓库登记到固定全局配置 `~/.config/patchouli-go/patchouli-go.yaml` (配置缺失、为空或目录不存在时 Hook 会明确报错提醒配置)。
    会话启动与压缩后，插件 Hook 自动把本机适用的顶层、`hosts/<tag>/` 与 `hosts/<hostname -s>/` 索引注入上下文，并将相对链接解析为可直接读取的路径，省去首轮多次 tool call 冷启动
 2. **全局入口保持精简与兜底**：全局 `AGENTS.md` / `CLAUDE.md` 只保留与具体工具无关的通用准则，
    并以纯 Markdown 直接指向各知识经验仓库的 `AGENTS.md` (不在全局入口重复写具体工具规则或下层设备目录细节)；

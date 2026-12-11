@@ -8,33 +8,36 @@
  * 用法: bun test tests/patchouli-go/
  */
 
-import type { DeviceContext, PatchouliConfig, RepoSnapshot } from '../../skills/patchouli-go/scripts/lib'
+import type { DeviceContext, PatchouliConfig, RepoSnapshot } from '../../plugins/patchouli-go/skills/patchouli-go/scripts/lib'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { $ } from 'bun'
 import { afterEach, describe, expect, test } from 'bun:test'
-import { inferInstalledRepoRoot } from '../../skills/patchouli-go/scripts/indexes'
-import { initConfigFile } from '../../skills/patchouli-go/scripts/init-config'
+import { inferInstalledRepoRoot } from '../../plugins/patchouli-go/skills/patchouli-go/scripts/indexes'
+import { initConfigFile } from '../../plugins/patchouli-go/skills/patchouli-go/scripts/init-config'
 import {
   applyClientHookInstall,
   buildHookCommand,
-} from '../../skills/patchouli-go/scripts/install-client-hooks'
+} from '../../plugins/patchouli-go/skills/patchouli-go/scripts/install-client-hooks'
 import {
   appendCommitTrailers,
   DEFAULT_CONFIG,
+  defaultUserConfigPath,
   detectHookFormatFromStdin,
   formatSessionStartHookOutput,
   lintRepository,
   loadConfigFromSnapshot,
+  loadUserReposConfig,
   parsePatchouliYaml,
   renderMultiRepoIndexContext,
   resolveApplicableIndexes,
   resolveDeviceTags,
   rewriteIndexRelativeLinks,
   runLint,
+  saveUserReposConfig,
   slugifyGitHubHeading,
-} from '../../skills/patchouli-go/scripts/lib'
+} from '../../plugins/patchouli-go/skills/patchouli-go/scripts/lib'
 
 const tempDirs: string[] = []
 
@@ -123,7 +126,7 @@ describe('patchouli-go.yaml 解析、非空校验、模板与设备 tag 匹配',
   })
 
   test('内置模板与 init-config.ts 产出直接通过校验', async () => {
-    const templatePath = path.resolve(import.meta.dir, '../../skills/patchouli-go/references/patchouli-go.template.yaml')
+    const templatePath = path.resolve(import.meta.dir, '../../plugins/patchouli-go/skills/patchouli-go/references/patchouli-go.template.yaml')
     const templateContent = fs.readFileSync(templatePath, 'utf8')
     expect(parsePatchouliYaml(templateContent).errors).toEqual([])
 
@@ -311,7 +314,7 @@ describe('Commit Trailer 注入幂等性 (property-based)', () => {
 describe('真实 git 仓库与 hooks 端到端验证', () => {
   test('空 patchouli-go.yaml 与孤立规则均被 pre-commit 拦截；init-config 初始化后合规提交带 trailer', async () => {
     const repoDir = makeTempDir('patchouli-e2e-')
-    const skillScriptsDir = path.resolve(import.meta.dir, '../../skills/patchouli-go/scripts')
+    const skillScriptsDir = path.resolve(import.meta.dir, '../../plugins/patchouli-go/skills/patchouli-go/scripts')
 
     await $`git init -q`.cwd(repoDir).quiet()
     await $`git config user.name test-user`.cwd(repoDir).quiet()
@@ -402,7 +405,7 @@ describe('indexes.ts 本机适用索引范围解析', () => {
 
     const repoDir = makeTempDir('patchouli-idx-cli-')
     const otherCwd = makeTempDir('patchouli-other-cwd-')
-    const skillScriptsDir = path.resolve(import.meta.dir, '../../skills/patchouli-go/scripts')
+    const skillScriptsDir = path.resolve(import.meta.dir, '../../plugins/patchouli-go/skills/patchouli-go/scripts')
 
     fs.mkdirSync(path.join(repoDir, 'rules'), { recursive: true })
     fs.mkdirSync(path.join(repoDir, 'hosts/devbox-common/rules'), { recursive: true })
@@ -468,12 +471,41 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
     const agyJson = JSON.parse(formatSessionStartHookOutput('agy', rendered.text))
     expect(agyJson.injectSteps[0].systemMessage.systemMessage).toContain('repo-a')
 
-    const skillScriptsDir = path.resolve(import.meta.dir, '../../skills/patchouli-go/scripts')
+    const skillScriptsDir = path.resolve(import.meta.dir, '../../plugins/patchouli-go/skills/patchouli-go/scripts')
     const cliOut = await $`bun ${path.join(skillScriptsDir, 'session-start-hook.ts')} --repo ${repoA} --repo /nonexistent/kb --format agy --platform linux --hostname dev-01`
       .quiet()
       .text()
     const parsedCli = JSON.parse(cliOut)
     expect(parsedCli.injectSteps[0].systemMessage.systemMessage).toContain('hosts/devbox-common/rules/INDEX.md')
+  })
+
+  test('用户级仓库注册表 (~/.config/patchouli-go/config.yaml) 与 register.ts / session-start-hook.ts 联动', async () => {
+    const fakeHome = makeTempDir('patchouli-reg-home-')
+    const repoDir = path.join(fakeHome, 'kb-one')
+    fs.mkdirSync(path.join(repoDir, 'rules'), { recursive: true })
+    fs.writeFileSync(path.join(repoDir, 'rules/INDEX.md'), '# One\n- Rule -> [a.md](a.md)\n')
+
+    const cfgPath = defaultUserConfigPath(fakeHome, {})
+    expect(cfgPath).toBe(path.join(fakeHome, '.config/patchouli-go/config.yaml'))
+    expect(loadUserReposConfig(cfgPath)).toEqual([])
+
+    const saved = saveUserReposConfig([repoDir, repoDir], cfgPath, fakeHome)
+    expect(saved).toEqual(['~/kb-one'])
+    expect(loadUserReposConfig(cfgPath)).toEqual(['~/kb-one'])
+
+    const skillScriptsDir = path.resolve(import.meta.dir, '../../plugins/patchouli-go/skills/patchouli-go/scripts')
+    const envWithFakeHome = { ...process.env, HOME: fakeHome }
+    await $`bun ${path.join(skillScriptsDir, 'register.ts')} add ${repoDir} --config ${cfgPath}`.env(envWithFakeHome).quiet()
+    const hookOut = await $`bun ${path.join(skillScriptsDir, 'session-start-hook.ts')} --config ${cfgPath} --format claude`
+      .env(envWithFakeHome)
+      .quiet()
+      .text()
+    const parsed = JSON.parse(hookOut)
+    expect(parsed.hookSpecificOutput.additionalContext).toContain('Repository: kb-one')
+    expect(parsed.hookSpecificOutput.additionalContext).toContain('[a.md](~/kb-one/rules/a.md)')
+
+    await $`bun ${path.join(skillScriptsDir, 'register.ts')} remove ${repoDir} --config ${cfgPath}`.env(envWithFakeHome).quiet()
+    expect(loadUserReposConfig(cfgPath)).toEqual([])
   })
 
   test('install-client-hooks.ts 幂等合并三端配置并保留既有 hooks，支持卸载', () => {

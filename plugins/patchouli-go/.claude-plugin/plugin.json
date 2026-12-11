@@ -1,0 +1,20 @@
+{
+  "name": "patchouli-go",
+  "version": "0.1.0",
+  "description": "Cross-project, cross-device knowledge-experience repository specification, lint/git hooks, and SessionStart index injection.",
+  "author": {
+    "name": "zthxxx",
+    "url": "https://github.com/zthxxx"
+  },
+  "homepage": "https://github.com/zthxxx/zthxxx-skills",
+  "repository": "https://github.com/zthxxx/zthxxx-skills",
+  "license": "MIT",
+  "keywords": [
+    "patchouli-go",
+    "knowledge",
+    "rules",
+    "lessons",
+    "hooks",
+    "skills"
+  ]
+}

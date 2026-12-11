@@ -1,0 +1,11 @@
+{
+  "patchouli-go": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "bun ./skills/patchouli-go/scripts/session-start-hook.ts --format agy",
+        "timeout": 10
+      }
+    ]
+  }
+}

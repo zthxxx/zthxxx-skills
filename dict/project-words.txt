@@ -18,3 +18,4 @@ worktree
 YYMMDDHHmm
 zthxxx
 gemini
+esac

@@ -909,6 +909,70 @@ function toDisplayPath(absPath: string, homeDir: string): string {
   return normalizedAbs
 }
 
+export function defaultUserConfigPath(
+  homeDir = os.homedir(),
+  env: Record<string, string | undefined> = process.env,
+): string {
+  const xdg = env.XDG_CONFIG_HOME?.trim()
+  const baseDir = xdg ? expandTildePath(xdg, homeDir) : path.join(homeDir, '.config')
+  return path.join(baseDir, 'patchouli-go', 'config.yaml')
+}
+
+/** 读取用户级仓库注册表 (~/.config/patchouli-go/config.yaml)，缺失或解析失败时返回空列表 */
+export function loadUserReposConfig(configPath = defaultUserConfigPath()): string[] {
+  if (!fs.existsSync(configPath)) {
+    return []
+  }
+  try {
+    const raw = fs.readFileSync(configPath, 'utf8')
+    const parsed = Bun.YAML.parse(raw) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return []
+    }
+    const repos = (parsed as Record<string, unknown>).repos
+    if (!Array.isArray(repos)) {
+      return []
+    }
+    return repos
+      .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      .map(item => item.trim())
+  }
+  catch {
+    return []
+  }
+}
+
+/** 写入用户级仓库注册表 (~/.config/patchouli-go/config.yaml)，路径自动归约为 ~/ 写法并去重 */
+export function saveUserReposConfig(
+  repos: readonly string[],
+  configPath = defaultUserConfigPath(),
+  homeDir = os.homedir(),
+): string[] {
+  const normalized: string[] = []
+  const seen = new Set<string>()
+  for (const raw of repos) {
+    const trimmed = raw.trim()
+    if (!trimmed) {
+      continue
+    }
+    const display = toDisplayPath(path.resolve(expandTildePath(trimmed, homeDir)), homeDir)
+    if (!seen.has(display)) {
+      seen.add(display)
+      normalized.push(display)
+    }
+  }
+
+  fs.mkdirSync(path.dirname(configPath), { recursive: true })
+  const lines = [
+    '# patchouli-go 本机已注册的知识经验仓库列表 (供插件 SessionStart Hook 自动注入索引)',
+    normalized.length > 0 ? 'repos:' : 'repos: []',
+    ...normalized.map(r => `  - ${r}`),
+    '',
+  ]
+  fs.writeFileSync(configPath, lines.join('\n'), 'utf8')
+  return normalized
+}
+
 /** 将索引正文里的相对链接改写为带 ~/ 或绝对路径的可直接读取路径，减少模型路径拼接成本 */
 export function rewriteIndexRelativeLinks(markdown: string, indexAbsPath: string, homeDir: string): string {
   const indexDir = path.dirname(indexAbsPath)

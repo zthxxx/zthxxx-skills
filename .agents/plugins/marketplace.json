@@ -1,0 +1,20 @@
+{
+  "name": "zthxxx-skills",
+  "interface": {
+    "displayName": "zthxxx Skills"
+  },
+  "plugins": [
+    {
+      "name": "patchouli-go",
+      "source": {
+        "source": "local",
+        "path": "./plugins/patchouli-go"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

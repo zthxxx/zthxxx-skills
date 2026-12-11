@@ -73,24 +73,28 @@ bun <skill-dir>/scripts/init-config.ts
 - 若本机同时维护多份全局入口副本 (例如同步复制到不同客户端目录)，仅维护唯一来源文件再同步
 
 
-## 配置客户端 SessionStart 自动注入 Hook (推荐)
+## 通过插件安装并启用 SessionStart 自动注入 (推荐)
 
 为了让各 Coding Agent 在会话启动时像加载 skills description 一样零 tool call 感知本机适用的全部索引，
-可运行安装脚本将 `scripts/session-start-hook.ts` 幂等接入客户端全局 Hook 配置 (保留既有 hooks，首次改动自动备份)：
+且不污染客户端全局单一配置文件 (`~/.claude/settings.json` / `~/.codex/hooks.json` / `~/.gemini/config/hooks.json`)，
+推荐直接安装 `patchouli-go` 插件并在本机注册知识经验仓库：
+
+1. **安装 `patchouli-go` 插件** (自带独立 `hooks/hooks.json` 与 `hooks.json`，卸载时自动清理)：
+   - Claude Code：`claude plugin marketplace add zthxxx/zthxxx-skills && claude plugin install patchouli-go@zthxxx-skills`
+   - Codex CLI：`codex plugin marketplace add zthxxx/zthxxx-skills && codex plugin add patchouli-go@zthxxx-skills`
+   - Antigravity CLI：`agy plugin install https://github.com/zthxxx/zthxxx-skills/tree/main/plugins/patchouli-go`
+2. **在本机注册需要自动注入的知识经验仓库** (写入 `~/.config/patchouli-go/config.yaml`，与插件本体完全解耦)：
 
 ```bash
-bun <skill-dir>/scripts/install-client-hooks.ts \
-  --client all \
-  --repo ~/<知识经验仓库1> \
-  --repo ~/<知识经验仓库2>
+bun <skill-dir>/scripts/register.ts add \
+  ~/<知识经验仓库1> \
+  ~/<知识经验仓库2>
 ```
 
-各客户端适配协议与说明：
+各客户端适配说明：
 
-- **Claude Code** (`~/.claude/settings.json`)：注册 `SessionStart` (`matcher: "startup|resume|clear|compact"`)，
-  输出 `hookSpecificOutput.additionalContext`，启动与压缩后均自动重注入
-- **Codex CLI** (`~/.codex/hooks.json`)：注册 `SessionStart` (`matcher: "startup|resume|clear|compact"`)，
-  与 Claude Code 共用同款 JSON 输出；首次新增后需在 Codex 中经 `/hooks` 确认信任
-- **Antigravity CLI** (`~/.gemini/config/hooks.json`)：在 `"patchouli-go"` 下注册 `SessionStart`，
-  输出 `injectSteps[].systemMessage.systemMessage`；会话压缩后由全局 `AGENTS.md` 兜底
+- **Claude Code**：插件自动发现 `hooks/hooks.json` (`SessionStart` 匹配 `startup|resume|clear|compact`)，启动与压缩后均自动重注入
+- **Antigravity CLI**：插件自动加载根目录 `hooks.json` (`SessionStart` 输出 `injectSteps`)；会话压缩后由全局 `AGENTS.md` 兜底
+- **Codex CLI**：插件通过 `plugin.json` 的 `extensions.com.openai.hooks` 声明 `./hooks/hooks.json` (需支持插件 hooks 的 Codex 版本)；
+  在尚未支持第三方插件 hooks 的旧版 Codex 上，可临时用 `scripts/install-client-hooks.ts --client codex` 作为过渡兜底
 - 写入后在任意业务项目目录验证：启动全新会话确认无需首轮多次 tool call 即可直接命中对应规则或经验，且仓库全量 lint 通过

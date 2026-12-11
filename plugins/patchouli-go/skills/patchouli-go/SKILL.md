@@ -121,9 +121,9 @@ description: 跨项目、跨设备、多 Agent 协同、Agent 与人协作的知
 
 全局入口与知识经验仓库之间采用跨客户端兼容的分层下钻与启动自动注入机制 (不依赖特定客户端的 `@` 展开语法)，运转方式与 Coding Agent 加载 skills 的 description 一致：
 
-1. **会话启动自动注入本机索引 (推荐)**：通过 `bun <skill-dir>/scripts/session-start-hook.ts` 接入客户端的 `SessionStart` Hook
-   (可用 `scripts/install-client-hooks.ts` 幂等配置 Claude Code、Codex CLI 与 Antigravity CLI)，
-   会话启动与压缩后自动将本机适用的顶层、`hosts/<tag>/` 与 `hosts/<hostname -s>/` 索引注入上下文，并将相对链接解析为可直接读取的路径，省去首轮多次 tool call 冷启动
+1. **插件自带 `SessionStart` Hook 自动注入本机索引 (推荐)**：通过各客户端原生插件安装 `patchouli-go`
+   (自带独立 `hooks/hooks.json` 与 `hooks.json`，不修改客户端全局单一配置文件)，并运行 `scripts/register.ts add` 将本机知识经验仓库登记到 `~/.config/patchouli-go/config.yaml`。
+   会话启动与压缩后，插件 Hook 自动把本机适用的顶层、`hosts/<tag>/` 与 `hosts/<hostname -s>/` 索引注入上下文，并将相对链接解析为可直接读取的路径，省去首轮多次 tool call 冷启动
 2. **全局入口保持精简与兜底**：全局 `AGENTS.md` / `CLAUDE.md` 只保留与具体工具无关的通用准则，
    并以纯 Markdown 直接指向各知识经验仓库的 `AGENTS.md` (不在全局入口重复写具体工具规则或下层设备目录细节)；
    当未配置启动 Hook 或客户端不支持压缩重注入时，Agent 按仓库入口的 `indexes.ts --cat` 兜底获取本机索引

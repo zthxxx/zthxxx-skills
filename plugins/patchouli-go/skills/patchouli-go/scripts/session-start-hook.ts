@@ -15,13 +15,16 @@ import path from 'node:path'
 import { inferInstalledRepoRoot } from './indexes'
 import {
   defaultDeviceContext,
+  defaultUserConfigPath,
   detectHookFormatFromStdin,
   formatSessionStartHookOutput,
+  loadUserReposConfig,
   renderMultiRepoIndexContext,
 } from './lib'
 
 interface HookCliArgs {
   repos: string[]
+  configPath?: string
   format: HookOutputFormat | 'auto'
   hostname?: string
   platform?: NodeJS.Platform
@@ -35,6 +38,9 @@ function parseArgs(argv: readonly string[]): HookCliArgs {
     const a = argv[i]!
     if (a === '--repo' && argv[i + 1]) {
       args.repos.push(argv[++i]!)
+    }
+    else if (a === '--config' && argv[i + 1]) {
+      args.configPath = path.resolve(argv[++i]!)
     }
     else if (a === '--format' && argv[i + 1]) {
       const f = argv[++i]!
@@ -116,6 +122,10 @@ if (import.meta.main) {
           repos.push(item.trim())
         }
       }
+    }
+    if (repos.length === 0) {
+      const cfgPath = parsed.configPath ?? defaultUserConfigPath()
+      repos.push(...loadUserReposConfig(cfgPath))
     }
     if (repos.length === 0) {
       const inferred = inferInstalledRepoRoot(import.meta.dir)

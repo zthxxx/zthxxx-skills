@@ -1,0 +1,27 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "patchouli-go",
+  "version": "0.1.0",
+  "description": "Cross-project, cross-device knowledge-experience repository specification, lint/git hooks, and SessionStart index injection.",
+  "author": {
+    "name": "zthxxx",
+    "url": "https://github.com/zthxxx"
+  },
+  "homepage": "https://github.com/zthxxx/zthxxx-skills",
+  "repository": "https://github.com/zthxxx/zthxxx-skills",
+  "license": "MIT",
+  "keywords": [
+    "patchouli-go",
+    "knowledge",
+    "rules",
+    "lessons",
+    "hooks",
+    "skills"
+  ],
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "hooks": "./hooks/hooks.json"
+    }
+  }
+}

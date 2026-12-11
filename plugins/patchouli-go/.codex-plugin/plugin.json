@@ -1,0 +1,36 @@
+{
+  "name": "patchouli-go",
+  "version": "0.1.0",
+  "description": "Cross-project, cross-device knowledge-experience repository specification, lint/git hooks, and SessionStart index injection.",
+  "author": {
+    "name": "zthxxx",
+    "url": "https://github.com/zthxxx"
+  },
+  "homepage": "https://github.com/zthxxx/zthxxx-skills",
+  "repository": "https://github.com/zthxxx/zthxxx-skills",
+  "license": "MIT",
+  "keywords": [
+    "patchouli-go",
+    "knowledge",
+    "rules",
+    "lessons",
+    "hooks",
+    "skills"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Patchouli Go",
+    "shortDescription": "Knowledge-experience repo spec & SessionStart index injection",
+    "longDescription": "Manage cross-project, cross-device knowledge-experience repositories (rules, lessons, hosts, board) with progressive disclosure, lint/git hooks, and automatic SessionStart index injection.",
+    "developerName": "zthxxx",
+    "category": "Productivity",
+    "capabilities": [
+      "Instructions"
+    ],
+    "websiteURL": "https://github.com/zthxxx/zthxxx-skills",
+    "defaultPrompt": [
+      "Set up a new knowledge-experience repository with patchouli-go.",
+      "Check applicable knowledge-experience indexes for this host."
+    ]
+  }
+}

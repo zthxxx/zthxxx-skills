@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'R=\"$1\"; case \"$R\" in \"\"|\\$*) R=\"${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT:-}}\";; esac; [ -n \"$R\" ] && exec bun \"$R/skills/patchouli-go/scripts/session-start-hook.ts\" --format claude' _ \"${CLAUDE_PLUGIN_ROOT}\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

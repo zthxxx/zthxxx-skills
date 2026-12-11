@@ -1,0 +1,5 @@
+{
+  "name": "patchouli-go",
+  "version": "0.1.0",
+  "description": "Cross-project, cross-device knowledge-experience repository specification, lint/git hooks, and SessionStart index injection."
+}

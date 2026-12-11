@@ -1,0 +1,16 @@
+{
+  "name": "zthxxx-skills",
+  "description": "Personal Agent Skills and Plugins collection including patchouli-go.",
+  "owner": {
+    "name": "zthxxx",
+    "url": "https://github.com/zthxxx"
+  },
+  "plugins": [
+    {
+      "name": "patchouli-go",
+      "source": "./plugins/patchouli-go",
+      "description": "Cross-project, cross-device knowledge-experience repository specification, lint/git hooks, and SessionStart index injection.",
+      "version": "0.1.0"
+    }
+  ]
+}

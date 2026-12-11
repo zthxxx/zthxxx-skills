@@ -36,7 +36,7 @@ export function initConfigFile(options: InitConfigOptions): { targetPath: string
 
   const relSchema = toPosixPath(path.relative(options.repoRoot, schemaPath))
   const schemaRef = relSchema.startsWith('..')
-    ? 'https://raw.githubusercontent.com/zthxxx/zthxxx-skills/main/skills/patchouli-go/references/patchouli-go.schema.json'
+    ? 'https://raw.githubusercontent.com/zthxxx/zthxxx-skills/main/plugins/patchouli-go/skills/patchouli-go/references/patchouli-go.schema.json'
     : `./${relSchema}`
 
   const template = fs.readFileSync(templatePath, 'utf8')

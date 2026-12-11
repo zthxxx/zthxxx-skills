@@ -11,7 +11,9 @@
 
 - 核心规范：[SKILL.md](SKILL.md)
 - 仓库与全局入口接入流程：[references/setup.md](references/setup.md)
-- 配置模板与 Schema：[references/patchouli-go.template.yaml](references/patchouli-go.template.yaml)、
+- 仓库级配置模板与 Schema：[references/patchouli-go.template.yaml](references/patchouli-go.template.yaml)、
   [references/patchouli-go.schema.json](references/patchouli-go.schema.json)
+- 全局配置模板与 Schema (`~/.config/patchouli-go/patchouli-go.yaml`)：[references/global-config.template.yaml](references/global-config.template.yaml)、
+  [references/global-config.schema.json](references/global-config.schema.json)
 - 脚本：`scripts/indexes.ts`、`scripts/register.ts`、`scripts/session-start-hook.ts`、`scripts/install-client-hooks.ts`、
   `scripts/init-config.ts`、`scripts/lint.ts`、`scripts/commit-msg.ts`、`scripts/install-hooks.ts` 与 `scripts/hooks/` (仅依赖 Bun，无第三方 npm 依赖)

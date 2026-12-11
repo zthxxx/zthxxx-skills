@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/zthxxx/zthxxx-skills/main/plugins/patchouli-go/skills/patchouli-go/references/global-config.schema.json
+# patchouli-go: 跨项目、跨设备知识经验仓库协作规范与自动索引注入插件
+# GitHub: https://github.com/zthxxx/zthxxx-skills/tree/main/plugins/patchouli-go
+#
+# 本文件为当前设备的全局配置 (~/.config/patchouli-go/patchouli-go.yaml)，
+# 由插件 SessionStart Hook 读取并自动注入各知识经验仓库在本机适用的索引。
+# 推荐使用配套脚本维护：
+#   bun <skill-dir>/scripts/register.ts add ~/<knowledge-repo>
+#   bun <skill-dir>/scripts/register.ts remove ~/<knowledge-repo>
+%YAML 1.2
+---
+repos:
+  - ~/Project/Markdown/<your-knowledge-repo>

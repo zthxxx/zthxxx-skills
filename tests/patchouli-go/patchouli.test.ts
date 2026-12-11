@@ -102,6 +102,8 @@ describe('patchouli-go.yaml 解析、非空校验、模板与设备 tag 匹配',
 
     const yaml = [
       '# yaml-language-server: $schema=./references/patchouli-go.schema.json',
+      '%YAML 1.2',
+      '---',
       'host_tags:',
       '  devbox-common:',
       '    os: [linux]',
@@ -117,13 +119,14 @@ describe('patchouli-go.yaml 解析、非空校验、模板与设备 tag 匹配',
     expect(resolveDeviceTags(config, { hostname: 'other-linux', platform: 'linux' })).toEqual([])
   })
 
-  test('空文件、仅注释、缺 $schema、空 host_tags 或未定义字段均返回 invalid-config', () => {
+  test('空文件、仅注释、缺 $schema、缺 %YAML 1.2、空 host_tags 或未定义字段均返回 invalid-config', () => {
     expect(parsePatchouliYaml('').errors.length).toBeGreaterThan(0)
-    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\n# only comments\n').errors.length).toBeGreaterThan(0)
-    expect(parsePatchouliYaml('host_tags:\n  a: { os: [linux] }\n').errors.some(e => e.message.includes('$schema'))).toBe(true)
-    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nhost_tags: {}\n').errors.length).toBeGreaterThan(0)
-    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nunknown_key: true\n').errors.some(e => e.message.includes('unknown_key'))).toBe(true)
-    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nhost_tags: [unclosed').errors.length).toBeGreaterThan(0)
+    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\n# only comments\n').errors.length).toBeGreaterThan(0)
+    expect(parsePatchouliYaml('%YAML 1.2\n---\nhost_tags:\n  a: { os: [linux] }\n').errors.some(e => e.message.includes('$schema'))).toBe(true)
+    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nhost_tags:\n  a: { os: [linux] }\n').errors.some(e => e.message.includes('%YAML 1.2'))).toBe(true)
+    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nhost_tags: {}\n').errors.length).toBeGreaterThan(0)
+    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nunknown_key: true\n').errors.some(e => e.message.includes('unknown_key'))).toBe(true)
+    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nhost_tags: [unclosed').errors.length).toBeGreaterThan(0)
   })
 
   test('内置模板与 init-config.ts 产出直接通过校验', async () => {
@@ -412,7 +415,7 @@ describe('indexes.ts 本机适用索引范围解析', () => {
     fs.mkdirSync(path.join(repoDir, 'hosts/devbox-common/rules'), { recursive: true })
     fs.writeFileSync(
       path.join(repoDir, 'patchouli-go.yaml'),
-      '# yaml-language-server: $schema=./s.json\nhost_tags:\n  devbox-common:\n    os: [linux]\n',
+      '# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nhost_tags:\n  devbox-common:\n    os: [linux]\n',
     )
     fs.writeFileSync(path.join(repoDir, 'rules/INDEX.md'), '# Top Rules\n- top-item\n')
     fs.writeFileSync(path.join(repoDir, 'hosts/devbox-common/rules/INDEX.md'), '# Devbox Rules\n- devbox-item\n')
@@ -448,7 +451,7 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
     fs.mkdirSync(path.join(repoA, 'hosts/devbox-common/rules'), { recursive: true })
     fs.writeFileSync(
       path.join(repoA, 'patchouli-go.yaml'),
-      '# yaml-language-server: $schema=./s.json\nhost_tags:\n  devbox-common:\n    os: [linux]\n',
+      '# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nhost_tags:\n  devbox-common:\n    os: [linux]\n',
     )
     fs.writeFileSync(path.join(repoA, 'rules/INDEX.md'), '# Top\n- Read [foo.md](foo.md)\n')
     fs.writeFileSync(path.join(repoA, 'hosts/devbox-common/rules/INDEX.md'), '# Devbox\n- Read [bar.md](bar.md)\n')
@@ -503,6 +506,18 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
       .quiet()
     expect(missingRes.exitCode).toBe(1)
     expect(missingRes.stderr.toString()).toContain('缺少全局配置文件')
+
+    // 1b. register.ts init 生成带 $schema、GitHub 链接与 %YAML 1.2 的模板
+    await $`bun ${path.join(skillScriptsDir, 'register.ts')} init --config ${cfgPath}`.env(envWithFakeHome).quiet()
+    const initRaw = fs.readFileSync(cfgPath, 'utf8')
+    expect(initRaw).toContain('# yaml-language-server: $schema=')
+    expect(initRaw).toContain('https://github.com/zthxxx/zthxxx-skills/tree/main/plugins/patchouli-go')
+    expect(initRaw).toContain('%YAML 1.2')
+
+    // 1c. 缺少 %YAML 1.2 标记的全局配置 -> 严格报错
+    fs.writeFileSync(cfgPath, `repos:\n  - ${repoDir}\n`, 'utf8')
+    const missingHeaderCheck = loadUserReposConfigStrict({ configPath: cfgPath, homeDir: fakeHome })
+    expect(missingHeaderCheck.error).toContain('%YAML 1.2')
 
     // 2. 指向不存在的仓库目录 -> 报错 exit 1
     saveUserReposConfig(['~/missing-repo'], cfgPath, fakeHome)

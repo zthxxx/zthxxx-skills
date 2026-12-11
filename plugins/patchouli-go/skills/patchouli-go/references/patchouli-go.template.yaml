@@ -1,9 +1,11 @@
 # yaml-language-server: $schema=./.agents/skills/patchouli-go/references/patchouli-go.schema.json
-# 若 skill 安装在其他路径或希望指向公开 Schema，可将上方路径改为实际路径或 raw GitHub URL
+# patchouli-go: 跨项目、跨设备知识经验仓库协作规范 (仓库级设备分组配置)
+# GitHub: https://github.com/zthxxx/zthxxx-skills/tree/main/plugins/patchouli-go
 #
 # 本配置文件仅在启用 hosts/<tag>/ 并需要声明设备分组 (host_tags) 时创建；
 # 若仓库不需要按设备类别分组，可直接省略整个 patchouli-go.yaml 文件 (存在但留空时 lint 会报错)
-
+%YAML 1.2
+---
 host_tags:
   # 示例：将所有 Linux devbox 归入 hosts/devbox-common/
   example-group:

@@ -73,28 +73,53 @@ bun <skill-dir>/scripts/init-config.ts
 - 若本机同时维护多份全局入口副本 (例如同步复制到不同客户端目录)，仅维护唯一来源文件再同步
 
 
-## 通过插件安装并启用 SessionStart 自动注入 (推荐)
+## 维护本机全局配置与插件自动注入
 
-为了让各 Coding Agent 在会话启动时像加载 skills description 一样零 tool call 感知本机适用的全部索引，
-且不污染客户端全局单一配置文件 (`~/.claude/settings.json` / `~/.codex/hooks.json` / `~/.gemini/config/hooks.json`)，
-推荐直接安装 `patchouli-go` 插件并在本机注册知识经验仓库：
+### 全局配置文件 `~/.config/patchouli-go/patchouli-go.yaml`
 
-1. **安装 `patchouli-go` 插件** (自带独立 `hooks/hooks.json` 与 `hooks.json`，卸载时自动清理)：
-   - Claude Code：`claude plugin marketplace add zthxxx/zthxxx-skills && claude plugin install patchouli-go@zthxxx-skills`
-   - Codex CLI：`codex plugin marketplace add zthxxx/zthxxx-skills && codex plugin add patchouli-go@zthxxx-skills`
-   - Antigravity CLI：`agy plugin install https://github.com/zthxxx/zthxxx-skills/tree/main/plugins/patchouli-go`
-2. **在本机注册需要自动注入的知识经验仓库** (写入固定全局配置 `~/.config/patchouli-go/patchouli-go.yaml`，Hook 命令不传仓库列表；若该文件缺失、为空或指向不存在的目录，Hook 将明确报错提醒用户配置或卸载插件)：
+为了让各 Coding Agent 在会话启动时自动注入本机适用的全部规则与经验索引 (且不在 Hook 命令里硬编码仓库列表)，
+本机通过固定全局配置文件 `~/.config/patchouli-go/patchouli-go.yaml` (遵循 `XDG_CONFIG_HOME`) 登记已接入的知识经验仓库：
+
+- **默认模板与 Schema**：模板见 [global-config.template.yaml](global-config.template.yaml)，
+  JSON Schema 见 [global-config.schema.json](global-config.schema.json)；
+  文件顶部固定包含 `# yaml-language-server: $schema=...`、`patchouli-go` 说明与 GitHub 链接，以及 `%YAML 1.2` / `---` 标记
+- **严格校验**：插件 `SessionStart` Hook 启动时自动读取该文件；若文件缺失、`repos` 为空、缺少 `$schema`/`%YAML 1.2` 或配置中任一目录不存在，Hook 将非零退出并报错提醒用户配置或卸载插件
+
+### 仓库生命周期维护命令 (`scripts/register.ts`)
+
+1. **首次初始化全局配置文件** (可省略，`add` 会在文件不存在时自动生成标准头)：
 
 ```bash
-bun <skill-dir>/scripts/register.ts add \
-  ~/<知识经验仓库1> \
-  ~/<知识经验仓库2>
+bun <skill-dir>/scripts/register.ts init
 ```
 
-各客户端适配说明：
+2. **setup 初始化或新接入知识经验仓库时，将其加入全局配置**：
 
-- **Claude Code**：插件自动发现 `hooks/hooks.json` (`SessionStart` 匹配 `startup|resume|clear|compact`)，启动与压缩后均自动重注入
-- **Antigravity CLI**：插件自动加载根目录 `hooks.json` (`SessionStart` 输出 `injectSteps`)；会话压缩后由全局 `AGENTS.md` 兜底
-- **Codex CLI**：插件通过 `plugin.json` 的 `extensions.com.openai.hooks` 声明 `./hooks/hooks.json` (需支持插件 hooks 的 Codex 版本)；
-  在尚未支持第三方插件 hooks 的旧版 Codex 上，可临时用 `scripts/install-client-hooks.ts --client codex` 作为过渡兜底
-- 写入后在任意业务项目目录验证：启动全新会话确认无需首轮多次 tool call 即可直接命中对应规则或经验，且仓库全量 lint 通过
+```bash
+bun <skill-dir>/scripts/register.ts add ~/<知识经验仓库>
+```
+
+3. **删除、归档或不再使用某座知识经验仓库时，将其从全局配置剔除** (防止残留失效路径触发 Hook 报错)：
+
+```bash
+bun <skill-dir>/scripts/register.ts remove ~/<知识经验仓库>
+```
+
+4. **查看当前已注册列表**：
+
+```bash
+bun <skill-dir>/scripts/register.ts list
+```
+
+### 安装客户端 Plugin (自带独立 Hooks 配置)
+
+推荐通过各客户端原生插件安装 `patchouli-go`，不修改客户端全局单一配置文件 (`settings.json` / `hooks.json`)：
+
+- **Claude Code**：`claude plugin marketplace add zthxxx/zthxxx-skills && claude plugin install patchouli-go@zthxxx-skills`
+  (自动加载 `hooks/hooks.json`，支持启动与压缩后自动重注入)
+- **Antigravity CLI**：`agy plugin install https://github.com/zthxxx/zthxxx-skills/tree/main/plugins/patchouli-go`
+  (自动加载插件根目录 `hooks.json`；会话压缩后由全局 `AGENTS.md` 兜底)
+- **Codex CLI**：`codex plugin marketplace add zthxxx/zthxxx-skills && codex plugin add patchouli-go@zthxxx-skills`
+  (插件通过 `plugin.json` 的 `extensions.com.openai.hooks` 声明 `./hooks/hooks.json`，需支持第三方插件 hooks 的版本；
+  在旧版 Codex 上可临时用 `scripts/install-client-hooks.ts --client codex` 过渡，Hook 命令同样不带仓库参数、读取固定全局配置)
+- 配置完成后在任意业务项目目录验证：启动全新会话确认无需首轮多次 tool call 即可直接命中对应规则或经验，且仓库全量 lint 通过

@@ -99,8 +99,8 @@ description: 跨项目、跨设备、多 Agent 协同、Agent 与人协作的知
 `patchouli-go.yaml` **仅在启用 `hosts/<tag>/` 并需要声明 `host_tags` 时创建**；若本仓库不需要按设备类别分组，可省略该文件。
 一旦存在该文件，不得留空或写空字段，模板见 [patchouli-go.template.yaml](references/patchouli-go.template.yaml)
 (可运行 `bun <skill-dir>/scripts/init-config.ts` 生成)，
-首行应通过 `# yaml-language-server: $schema=...` 指向 [patchouli-go.schema.json](references/patchouli-go.schema.json) 以启用校验与补全
-  (或对应公开 raw Schema URL)
+顶部须通过 `# yaml-language-server: $schema=...` 指向 [patchouli-go.schema.json](references/patchouli-go.schema.json)
+(或对应公开 raw Schema URL) 并带 `%YAML 1.2` 与 `---` 标记
 
 配置字段：
 
@@ -119,15 +119,12 @@ description: 跨项目、跨设备、多 Agent 协同、Agent 与人协作的知
 
 **分层索引与渐进式披露 (Progressive Disclosure)**
 
-全局入口与知识经验仓库之间采用跨客户端兼容的分层下钻与启动自动注入机制 (不依赖特定客户端的 `@` 展开语法)，运转方式与 Coding Agent 加载 skills 的 description 一致：
+全局入口与知识经验仓库之间采用跨客户端兼容的分层索引与渐进式披露机制 (不依赖特定客户端的 `@` 展开语法)，运转方式与 Coding Agent 加载 skills 一致：
 
-1. **插件自带 `SessionStart` Hook 自动注入本机索引 (推荐)**：通过各客户端原生插件安装 `patchouli-go`
-   (自带独立 `hooks/hooks.json` 与 `hooks.json`，命令不传仓库参数、不修改客户端全局单一配置文件)，并运行 `scripts/register.ts add` 将本机知识经验仓库登记到固定全局配置 `~/.config/patchouli-go/patchouli-go.yaml` (配置缺失、为空或目录不存在时 Hook 会明确报错提醒配置)。
-   会话启动与压缩后，插件 Hook 自动把本机适用的顶层、`hosts/<tag>/` 与 `hosts/<hostname -s>/` 索引注入上下文，并将相对链接解析为可直接读取的路径，省去首轮多次 tool call 冷启动
-2. **全局入口保持精简与兜底**：全局 `AGENTS.md` / `CLAUDE.md` 只保留与具体工具无关的通用准则，
-   并以纯 Markdown 直接指向各知识经验仓库的 `AGENTS.md` (不在全局入口重复写具体工具规则或下层设备目录细节)；
-   当未配置启动 Hook 或客户端不支持压缩重注入时，Agent 按仓库入口的 `indexes.ts --cat` 兜底获取本机索引
-3. **按需展开正文、禁止扫描 `board/`**：仅在任务命中索引读取条件时直接读取对应规则或经验文件，不主动扫描仓库目录或 `board/`
+1. **获取本机适用索引**：若当前会话启动时已自动注入本机索引，直接按索引中的路径读取命中文档；
+   若未注入或上下文压缩后丢失，查阅全局 `AGENTS.md` / `CLAUDE.md` 指向的知识经验仓库 `AGENTS.md`，
+   运行 `bun <skill-dir>/scripts/indexes.ts --cat` 解析本机适用的顶层、`hosts/<tag>/` 与 `hosts/<hostname -s>/` 索引
+2. **按需展开正文、禁止扫描 `board/`**：仅在任务命中对应读取条件时读取具体规则或经验文件，不主动扫描仓库目录或 `board/`
 
 
 ## Lint 检查 与多 Agent 并发
@@ -135,7 +132,7 @@ description: 跨项目、跨设备、多 Agent 协同、Agent 与人协作的知
 - **运行方式**：`bun <skill-dir>/scripts/lint.ts` (默认检查暂存区 `--staged`，全量检查加 `--all`)；
   安装 git hooks 运行 `bun <skill-dir>/scripts/install-hooks.ts`
 - **阻断检查项** (只有错误、没有警告；只拦暂存区本次引入的问题；密钥与禁词等通用安全/拼写检查交由 `gitleaks`、`cspell` 等专门工具处理)：
-  1. 若存在 `patchouli-go.yaml`，必须非空、顶部带 `$schema` 指向，且包含非空的 `host_tags` 配置
+  1. 若存在 `patchouli-go.yaml`，必须非空、顶部带 `$schema` 与 `%YAML 1.2` 声明，且包含非空的 `host_tags` 配置
   2. 正文相对链接与 `#anchor` 指向有效 (跳过代码块、inline code 说明路径及 `<...>` 占位)
   3. `rules/` 与 `lessons/` (含 `hosts/` 下目录) 的所有文档均被所属 `INDEX.md` 链接
   4. 全文 (含代码块) 无绝对路径 (`/Users/<user>/`、`/home/<user>/`、`/root/` 与 `/` 开头仓内链接)

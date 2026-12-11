@@ -154,6 +154,9 @@ const HOST_TRAILER_RE = /^Host:\s+\S+/m
 const AGENT_TRAILER_RE = /^Agent-Session:\s+\S+/m
 const TRAILER_LINE_RE = /^[a-z][a-z0-9-]+:\s+\S+/i
 const YAML_SCHEMA_COMMENT_RE = /^#\s*yaml-language-server:\s*\$schema=\S+/m
+const YAML_VERSION_12_RE = /^%YAML\s+1\.2\s*$/m
+const GLOBAL_CONFIG_SCHEMA_URL = 'https://raw.githubusercontent.com/zthxxx/zthxxx-skills/main/plugins/patchouli-go/skills/patchouli-go/references/global-config.schema.json'
+const PATCHOULI_GITHUB_URL = 'https://github.com/zthxxx/zthxxx-skills/tree/main/plugins/patchouli-go'
 
 export const CONFIG_FILENAME = 'patchouli-go.yaml'
 export const CONFIG_FILENAMES = ['patchouli-go.yaml', 'patchouli-go.yml'] as const
@@ -205,6 +208,14 @@ export function parsePatchouliYaml(raw: string): { config: PatchouliConfig, erro
       rule: 'invalid-config',
       message: `${CONFIG_FILENAME} 顶部缺少 "# yaml-language-server: $schema=..." 声明`,
       fix: '在文件首行添加指向 patchouli-go.schema.json 的 $schema 注释',
+    })
+  }
+
+  if (!YAML_VERSION_12_RE.test(raw)) {
+    errors.push({
+      rule: 'invalid-config',
+      message: `${CONFIG_FILENAME} 缺少 "%YAML 1.2" 版本声明`,
+      fix: '在文档起始 "---" 之前添加 "%YAML 1.2" 声明 (可参考 patchouli-go.template.yaml)',
     })
   }
 
@@ -948,9 +959,10 @@ export function loadUserReposConfigStrict(options?: {
     }
   }
 
+  let raw: string
   let parsed: unknown
   try {
-    const raw = fs.readFileSync(configPath, 'utf8')
+    raw = fs.readFileSync(configPath, 'utf8')
     parsed = Bun.YAML.parse(raw)
   }
   catch (err) {
@@ -958,6 +970,14 @@ export function loadUserReposConfigStrict(options?: {
       configPath,
       repos: [],
       error: `[patchouli-go] 全局配置文件 YAML 解析失败 (${configPath}): ${err instanceof Error ? err.message : String(err)}`,
+    }
+  }
+
+  if (!YAML_SCHEMA_COMMENT_RE.test(raw) || !YAML_VERSION_12_RE.test(raw)) {
+    return {
+      configPath,
+      repos: [],
+      error: `[patchouli-go] 全局配置文件缺少 "$schema" 或 "%YAML 1.2" 声明 (${configPath})，请运行 register.ts 重新生成或对照 global-config.template.yaml 补全。`,
     }
   }
 
@@ -1052,7 +1072,15 @@ export function saveUserReposConfig(
 
   fs.mkdirSync(path.dirname(configPath), { recursive: true })
   const lines = [
-    '# patchouli-go 全局配置：本机需要由 SessionStart Hook 自动注入索引的知识经验仓库列表',
+    `# yaml-language-server: $schema=${GLOBAL_CONFIG_SCHEMA_URL}`,
+    '# patchouli-go: 跨项目、跨设备知识经验仓库协作规范与自动索引注入插件',
+    `# GitHub: ${PATCHOULI_GITHUB_URL}`,
+    '#',
+    '# 本文件为当前设备的全局配置 (~/.config/patchouli-go/patchouli-go.yaml)，',
+    '# 由插件 SessionStart Hook 读取并自动注入各知识经验仓库在本机适用的索引。',
+    '# 维护命令：register.ts init | add <repo...> | remove <repo...> | list',
+    '%YAML 1.2',
+    '---',
     normalized.length > 0 ? 'repos:' : 'repos: []',
     ...normalized.map(r => `  - ${r}`),
     '',

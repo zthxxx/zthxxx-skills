@@ -953,7 +953,7 @@ export function loadUserReposConfigStrict(options?: {
         `[patchouli-go] 缺少全局配置文件: ${configPath}`,
         '请创建该文件并配置 repos 列表，或运行 register.ts 注册本机知识经验仓库：',
         '  repos:',
-        '    - ~/Project/Markdown/<your-knowledge-repo>',
+        '    - ~/path/to/<your-knowledge-repo>',
         '如果当前设备不需要知识经验仓库，请卸载 patchouli-go 插件或停用该 Hook。',
       ].join('\n'),
     }

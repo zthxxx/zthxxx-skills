@@ -38,7 +38,7 @@ codex plugin marketplace add zthxxx/zthxxx-skills
 codex plugin add patchouli-go@zthxxx-skills
 ```
 
-*(Note: Codex third-party plugin command hooks require Codex `0.176.0+`. On older releases, `scripts/install-client-hooks.ts --client codex` provides a transitional global hook that still reads the same fixed `~/.config/patchouli-go/patchouli-go.yaml` without `--repo` flags.)*
+*(On first launch after installation, approve the plugin's bundled hook once in Codex's `Hooks need review` prompt.)*
 
 **Antigravity CLI (`agy`)**
 

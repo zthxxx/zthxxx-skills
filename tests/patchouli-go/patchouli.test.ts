@@ -17,10 +17,6 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { inferInstalledRepoRoot } from '../../plugins/patchouli-go/skills/patchouli-go/scripts/indexes'
 import { initConfigFile } from '../../plugins/patchouli-go/skills/patchouli-go/scripts/init-config'
 import {
-  applyClientHookInstall,
-  buildHookCommand,
-} from '../../plugins/patchouli-go/skills/patchouli-go/scripts/install-client-hooks'
-import {
   appendCommitTrailers,
   DEFAULT_CONFIG,
   defaultUserConfigPath,
@@ -105,7 +101,7 @@ describe('patchouli-go.yaml 解析、非空校验、模板与设备 tag 匹配',
       '%YAML 1.2',
       '---',
       'host_tags:',
-      '  devbox-common:',
+      '  linux-servers:',
       '    os: [linux]',
       '    hostname_patterns: ["^dev-node-"]',
       '  mac-work:',
@@ -114,7 +110,7 @@ describe('patchouli-go.yaml 解析、非空校验、模板与设备 tag 匹配',
 
     const { config, errors } = parsePatchouliYaml(yaml)
     expect(errors).toEqual([])
-    expect(resolveDeviceTags(config, { hostname: 'dev-node-01', platform: 'linux' })).toEqual(['devbox-common'])
+    expect(resolveDeviceTags(config, { hostname: 'dev-node-01', platform: 'linux' })).toEqual(['linux-servers'])
     expect(resolveDeviceTags(config, { hostname: 'workstation-a', platform: 'darwin' })).toEqual(['mac-work'])
     expect(resolveDeviceTags(config, { hostname: 'other-linux', platform: 'linux' })).toEqual([])
   })
@@ -247,7 +243,7 @@ describe('绝对路径与 ~/ 环境路径作用域守卫', () => {
     const config: PatchouliConfig = {
       ...DEFAULT_CONFIG,
       host_tags: {
-        'devbox-common': { os: ['linux'] },
+        'linux-servers': { os: ['linux'] },
       },
     }
 
@@ -265,9 +261,9 @@ describe('绝对路径与 ~/ 环境路径作用域守卫', () => {
 
     const snapshot = makeSnapshot({
       'rules/INDEX.md': '- [common](common.md)\n',
-      'rules/common.md': 'Shared dir `~/.config/browser-profiles` and missing `~/.missing-top` and placeholder `~/Project/<repo>`\n',
-      'hosts/devbox-common/rules/INDEX.md': '- [box](box.md)\n',
-      'hosts/devbox-common/rules/box.md': 'Devbox path `~/.devbox-only`\n',
+      'rules/common.md': 'Shared dir `~/.config/browser-profiles` and missing `~/.missing-top` and placeholder `~/repos/<repo>`\n',
+      'hosts/linux-servers/rules/INDEX.md': '- [box](box.md)\n',
+      'hosts/linux-servers/rules/box.md': 'Linux path `~/.linux-only`\n',
       'hosts/workstation-b/rules/INDEX.md': '- [laptop](laptop.md)\n',
       'hosts/workstation-b/rules/laptop.md': 'Other host path `~/.other-only`\n',
     })
@@ -277,7 +273,7 @@ describe('绝对路径与 ~/ 环境路径作用域守卫', () => {
 
     const linuxRes = runLint({ snapshot, config, device: linuxDevice })
     expect(linuxRes.issues.map(i => `${i.file}:${i.rule}`)).toEqual([
-      'hosts/devbox-common/rules/box.md:missing-home-path',
+      'hosts/linux-servers/rules/box.md:missing-home-path',
       'rules/common.md:missing-home-path',
     ])
   })
@@ -365,14 +361,14 @@ describe('indexes.ts 本机适用索引范围解析', () => {
   test('按 顶层 → 命中的 hosts/<tag> → hosts/<hostname> 顺序返回实际存在的索引', () => {
     const config: PatchouliConfig = {
       host_tags: {
-        'devbox-common': { os: ['linux'] },
+        'linux-servers': { os: ['linux'] },
         'mac-common': { os: ['darwin'] },
       },
     }
     const existing = new Set([
       '/repo/rules/INDEX.md',
       '/repo/lessons/INDEX.md',
-      '/repo/hosts/devbox-common/rules/INDEX.md',
+      '/repo/hosts/linux-servers/rules/INDEX.md',
       '/repo/hosts/workstation-a/rules/INDEX.md',
       '/repo/hosts/workstation-a/lessons/INDEX.md',
     ])
@@ -395,10 +391,10 @@ describe('indexes.ts 本机适用索引范围解析', () => {
       config,
       device: makeDevice({ hostname: 'dev-node-01', platform: 'linux', pathExists: p => existing.has(p) }),
     })
-    expect(linuxRes.activeTags).toEqual(['devbox-common'])
+    expect(linuxRes.activeTags).toEqual(['linux-servers'])
     expect(linuxRes.indexes.map(i => `${i.scope}:${i.relPath}`)).toEqual([
       'top:rules/INDEX.md',
-      'tag:hosts/devbox-common/rules/INDEX.md',
+      'tag:hosts/linux-servers/rules/INDEX.md',
       'top:lessons/INDEX.md',
     ])
   })
@@ -412,23 +408,23 @@ describe('indexes.ts 本机适用索引范围解析', () => {
     const skillScriptsDir = path.resolve(import.meta.dir, '../../plugins/patchouli-go/skills/patchouli-go/scripts')
 
     fs.mkdirSync(path.join(repoDir, 'rules'), { recursive: true })
-    fs.mkdirSync(path.join(repoDir, 'hosts/devbox-common/rules'), { recursive: true })
+    fs.mkdirSync(path.join(repoDir, 'hosts/linux-servers/rules'), { recursive: true })
     fs.writeFileSync(
       path.join(repoDir, 'patchouli-go.yaml'),
-      '# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nhost_tags:\n  devbox-common:\n    os: [linux]\n',
+      '# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nhost_tags:\n  linux-servers:\n    os: [linux]\n',
     )
     fs.writeFileSync(path.join(repoDir, 'rules/INDEX.md'), '# Top Rules\n- top-item\n')
-    fs.writeFileSync(path.join(repoDir, 'hosts/devbox-common/rules/INDEX.md'), '# Devbox Rules\n- devbox-item\n')
+    fs.writeFileSync(path.join(repoDir, 'hosts/linux-servers/rules/INDEX.md'), '# Linux Rules\n- linux-item\n')
 
     const catOut = await $`bun ${path.join(skillScriptsDir, 'indexes.ts')} --repo ${repoDir} --platform linux --hostname dev-node-01 --cat`
       .cwd(otherCwd)
       .quiet()
       .text()
-    expect(catOut).toContain('tags: devbox-common')
+    expect(catOut).toContain('tags: linux-servers')
     expect(catOut).toContain('=== rules/INDEX.md [top]')
     expect(catOut).toContain('- top-item')
-    expect(catOut).toContain('=== hosts/devbox-common/rules/INDEX.md [tag:devbox-common]')
-    expect(catOut).toContain('- devbox-item')
+    expect(catOut).toContain('=== hosts/linux-servers/rules/INDEX.md [tag:linux-servers]')
+    expect(catOut).toContain('- linux-item')
   })
 })
 
@@ -448,13 +444,13 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
     const fakeHome = makeTempDir('patchouli-hook-home-')
     const repoA = path.join(fakeHome, 'repo-a')
     fs.mkdirSync(path.join(repoA, 'rules'), { recursive: true })
-    fs.mkdirSync(path.join(repoA, 'hosts/devbox-common/rules'), { recursive: true })
+    fs.mkdirSync(path.join(repoA, 'hosts/linux-servers/rules'), { recursive: true })
     fs.writeFileSync(
       path.join(repoA, 'patchouli-go.yaml'),
-      '# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nhost_tags:\n  devbox-common:\n    os: [linux]\n',
+      '# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nhost_tags:\n  linux-servers:\n    os: [linux]\n',
     )
     fs.writeFileSync(path.join(repoA, 'rules/INDEX.md'), '# Top\n- Read [foo.md](foo.md)\n')
-    fs.writeFileSync(path.join(repoA, 'hosts/devbox-common/rules/INDEX.md'), '# Devbox\n- Read [bar.md](bar.md)\n')
+    fs.writeFileSync(path.join(repoA, 'hosts/linux-servers/rules/INDEX.md'), '# Linux\n- Read [bar.md](bar.md)\n')
 
     const rendered = renderMultiRepoIndexContext({
       repoRoots: ['~/repo-a', '~/does-not-exist'],
@@ -463,7 +459,7 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
     expect(rendered.reposLoaded).toBe(1)
     expect(rendered.indexCount).toBe(2)
     expect(rendered.text).toContain('[foo.md](~/repo-a/rules/foo.md)')
-    expect(rendered.text).toContain('[bar.md](~/repo-a/hosts/devbox-common/rules/bar.md)')
+    expect(rendered.text).toContain('[bar.md](~/repo-a/hosts/linux-servers/rules/bar.md)')
 
     expect(detectHookFormatFromStdin('{"hook_event_name":"SessionStart"}')).toBe('claude')
     expect(detectHookFormatFromStdin('{"hookEventName":"SessionStart","conversationId":"1"}')).toBe('agy')
@@ -483,7 +479,7 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
       .quiet()
       .text()
     const parsedCli = JSON.parse(cliOut)
-    expect(parsedCli.injectSteps[0].systemMessage.systemMessage).toContain('hosts/devbox-common/rules/INDEX.md')
+    expect(parsedCli.injectSteps[0].systemMessage.systemMessage).toContain('hosts/linux-servers/rules/INDEX.md')
   })
 
   test('固定全局配置 (~/.config/patchouli-go/patchouli-go.yaml) 缺失、为空或目录不存在时严格报错，合规时正常注入', async () => {
@@ -551,46 +547,5 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
       .quiet()
     expect(emptyRes.exitCode).toBe(1)
     expect(emptyRes.stderr.toString()).toContain('repos 列表为空')
-  })
-
-  test('install-client-hooks.ts 生成不带 --repo 参数的命令并幂等合并配置，支持卸载', () => {
-    const fakeHome = makeTempDir('patchouli-inst-home-')
-    const scriptPath = path.join(fakeHome, 'kb/.agents/skills/patchouli-go/scripts/session-start-hook.ts')
-
-    fs.mkdirSync(path.join(fakeHome, '.claude'), { recursive: true })
-    fs.writeFileSync(
-      path.join(fakeHome, '.claude/settings.json'),
-      JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'echo orca' }] }] } }, null, 2),
-    )
-    fs.mkdirSync(path.join(fakeHome, '.gemini/config'), { recursive: true })
-    fs.writeFileSync(
-      path.join(fakeHome, '.gemini/config/hooks.json'),
-      JSON.stringify({ 'orca-status': { Stop: [{ type: 'command', command: 'echo orca' }] } }, null, 2),
-    )
-
-    const cmd = buildHookCommand({ scriptPath, format: 'claude', homeDir: fakeHome })
-    expect(cmd).toContain('--format claude')
-    expect(cmd).not.toContain('--repo')
-
-    const r1 = applyClientHookInstall({ client: 'claude', scriptPath, homeDir: fakeHome })
-    expect(r1.changed).toBe(true)
-    const r2 = applyClientHookInstall({ client: 'claude', scriptPath, homeDir: fakeHome })
-    expect(r2.changed).toBe(false)
-
-    const claudeCfg = JSON.parse(fs.readFileSync(path.join(fakeHome, '.claude/settings.json'), 'utf8'))
-    expect(claudeCfg.hooks.SessionStart).toHaveLength(2)
-    expect(claudeCfg.hooks.SessionStart[0].hooks[0].command).toBe('echo orca')
-    expect(claudeCfg.hooks.SessionStart[1].matcher).toBe('startup|resume|clear|compact')
-
-    const agyRes = applyClientHookInstall({ client: 'agy', scriptPath, homeDir: fakeHome })
-    expect(agyRes.changed).toBe(true)
-    const agyCfg = JSON.parse(fs.readFileSync(path.join(fakeHome, '.gemini/config/hooks.json'), 'utf8'))
-    expect(agyCfg['orca-status']).toBeDefined()
-    expect(agyCfg['patchouli-go'].SessionStart[0].command).toContain('--format agy')
-
-    const removed = applyClientHookInstall({ client: 'claude', scriptPath, homeDir: fakeHome, uninstall: true })
-    expect(removed.changed).toBe(true)
-    const claudeAfter = JSON.parse(fs.readFileSync(path.join(fakeHome, '.claude/settings.json'), 'utf8'))
-    expect(claudeAfter.hooks.SessionStart).toHaveLength(1)
   })
 })

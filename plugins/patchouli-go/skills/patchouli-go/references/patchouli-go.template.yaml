@@ -7,7 +7,7 @@
 %YAML 1.2
 ---
 host_tags:
-  # 示例：将所有 Linux devbox 归入 hosts/devbox-common/
+  # 示例：将所有 Linux 服务器归入 hosts/linux-servers/
   example-group:
     description: 同类设备共用配置示例 (请按实际设备分组修改)
     os:

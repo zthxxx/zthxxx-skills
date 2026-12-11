@@ -120,6 +120,5 @@ bun <skill-dir>/scripts/register.ts list
 - **Antigravity CLI**：`agy plugin install https://github.com/zthxxx/zthxxx-skills/tree/main/plugins/patchouli-go`
   (自动加载插件根目录 `hooks.json`；会话压缩后由全局 `AGENTS.md` 兜底)
 - **Codex CLI**：`codex plugin marketplace add zthxxx/zthxxx-skills && codex plugin add patchouli-go@zthxxx-skills`
-  (插件通过 `plugin.json` 的 `extensions.com.openai.hooks` 声明 `./hooks/hooks.json`，需支持第三方插件 hooks 的版本；
-  在旧版 Codex 上可临时用 `scripts/install-client-hooks.ts --client codex` 过渡，Hook 命令同样不带仓库参数、读取固定全局配置)
+  (插件通过 `plugin.json` 的 `extensions.com.openai.hooks` 加载 `./hooks/hooks.json`，支持启动与压缩后自动重注入；首次运行在 Codex 的 `Hooks need review` 中确认一次信任即可)
 - 配置完成后在任意业务项目目录验证：启动全新会话确认无需首轮多次 tool call 即可直接命中对应规则或经验，且仓库全量 lint 通过

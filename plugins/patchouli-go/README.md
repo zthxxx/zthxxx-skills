@@ -80,6 +80,12 @@ bun plugins/patchouli-go/skills/patchouli-go/scripts/session-start-hook.ts --for
 
 # Run full unit & integration test suite (isolated temp repos + config)
 bun test tests/patchouli-go/
+
+# Run official Claude Code plugin eval suite (with-without ablation, synthetic/isolated)
+claude plugin eval ./plugins/patchouli-go --ablation with-without --runs 1 --trust-plugin --no-publish
+
+# Run cross-3-CLI pure-plugin SessionStart smoke test (Claude Code / Codex / Antigravity, synthetic temp repo)
+bun tests/patchouli-go/smoke-3cli.ts
 ```
 
 Uninstalling the plugin cleanly removes its skill and hooks together.

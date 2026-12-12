@@ -44,6 +44,12 @@ bun run <script-path>
 
 # Test skill scripts
 bun test tests/
+
+# Plugin evaluation (Claude Code official with-without ablation, zero private repo coupling)
+claude plugin eval ./plugins/patchouli-go --ablation with-without --runs 1 --trust-plugin --no-publish
+
+# Cross-3-CLI pure-plugin SessionStart smoke test (synthetic temp fixture in os.tmpdir())
+bun tests/patchouli-go/smoke-3cli.ts
 ```
 
 ## Repository Structure

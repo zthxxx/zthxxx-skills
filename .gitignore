@@ -39,3 +39,6 @@ Thumbs.db
 
 .specstory/
 
+
+# Plugin eval outputs
+**/evals/results/

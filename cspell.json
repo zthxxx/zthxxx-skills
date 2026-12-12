@@ -30,6 +30,7 @@
   "ignorePaths": [
     "**/bun.lockb",
     "**/node_modules/**",
-    "dist/**"
+    "dist/**",
+    "**/evals/results/**"
   ]
 }

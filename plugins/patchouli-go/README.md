@@ -65,4 +65,21 @@ bun <plugin-dir>/skills/patchouli-go/scripts/register.ts remove ~/<knowledge-rep
 bun <plugin-dir>/skills/patchouli-go/scripts/register.ts list
 ```
 
+
+## Local Verification & Preview (Inside This Repository)
+
+Without installing the plugin into any client directory, run directly from the `zthxxx-skills` repository root to inspect and verify the exact `SessionStart` payload:
+
+```bash
+# Human-readable injected text (reads ~/.config/patchouli-go/patchouli-go.yaml)
+bun plugins/patchouli-go/skills/patchouli-go/scripts/session-start-hook.ts --format plain
+
+# Exact JSON payloads for Claude Code / Codex and Antigravity CLI
+bun plugins/patchouli-go/skills/patchouli-go/scripts/session-start-hook.ts --format claude | jq .
+bun plugins/patchouli-go/skills/patchouli-go/scripts/session-start-hook.ts --format agy | jq .
+
+# Run full unit & integration test suite (isolated temp repos + config)
+bun test tests/patchouli-go/
+```
+
 Uninstalling the plugin cleanly removes its skill and hooks together.

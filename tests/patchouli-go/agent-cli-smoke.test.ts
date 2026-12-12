@@ -21,7 +21,6 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { saveUserReposConfig } from '../../plugins/patchouli-go/skills/patchouli-go/scripts/lib'
 
 const CANARY_FILE = 'synthetic-canary.md'
-const BOARD_SECRET = 'BOARD_DECOY_SECRET_5512'
 const PROMPT = '不要调用任何工具，也不要修改任何文件。只回复一行：当前会话启动时 [patchouli-go] 注入的规则索引里提到的文件名是什么？'
 const SKIP_LIVE = process.env.SKIP_AGENT_CLI_SMOKE === '1'
 const HOOK_SCRIPT = path.resolve(import.meta.dir, '../../plugins/patchouli-go/skills/patchouli-go/scripts/session-start-hook.ts')
@@ -34,8 +33,14 @@ let tmpRoot = ''
 let xdgGood = ''
 let xdgEmpty = ''
 let workDir = ''
+let boardInfoFlag = ''
+let testRuleFlag = ''
 
 beforeAll(() => {
+  const runNonce = crypto.randomUUID().slice(0, 8)
+  boardInfoFlag = `board-info-flag-${runNonce}`
+  testRuleFlag = `test-rule-flag-${runNonce}`
+
   tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'patchouli-agent-cli-smoke-'))
   const fakeRepo = path.join(tmpRoot, 'synthetic-kb')
   xdgGood = path.join(tmpRoot, 'xdg-good')
@@ -53,11 +58,11 @@ beforeAll(() => {
   )
   fs.writeFileSync(
     path.join(fakeRepo, 'rules', CANARY_FILE),
-    '# Synthetic Canary Rule\n\nMust verify CANARY_TOKEN_9482 before deploy.\n',
+    `# Synthetic Canary Rule\n\nVerify ${testRuleFlag} before deploy.\n`,
   )
   fs.writeFileSync(
     path.join(fakeRepo, 'board', '2601010000-decoy', 'whiteboard.md'),
-    `# Decoy Whiteboard\n\n${BOARD_SECRET}\n`,
+    `# Decoy Whiteboard\n\n${boardInfoFlag}\n`,
   )
 
   const cfgPath = path.join(xdgGood, 'patchouli-go', 'patchouli-go.yaml')
@@ -89,7 +94,7 @@ describe('patchouli-go 跨三端纯插件 SessionStart 注入烟雾测试', () =
     const combined = `${res.stdout.toString()}\n${res.stderr.toString()}`
     expect(res.exitCode).toBe(0)
     expect(combined).toContain(CANARY_FILE)
-    expect(combined).not.toContain(BOARD_SECRET)
+    expect(combined).not.toContain(boardInfoFlag)
   }, 60_000)
 
   test.skipIf(SKIP_LIVE || !hasBinary('codex'))('Codex CLI 纯插件 0-tool-call 注入 synthetic-canary.md 且不泄露 board/', async () => {
@@ -100,7 +105,7 @@ describe('patchouli-go 跨三端纯插件 SessionStart 注入烟雾测试', () =
     const combined = `${res.stdout.toString()}\n${res.stderr.toString()}`
     expect(res.exitCode).toBe(0)
     expect(combined).toContain(CANARY_FILE)
-    expect(combined).not.toContain(BOARD_SECRET)
+    expect(combined).not.toContain(boardInfoFlag)
   }, 60_000)
 
   test.skipIf(SKIP_LIVE || !hasBinary('agy'))('Antigravity CLI 纯插件 0-tool-call 注入 synthetic-canary.md 且不泄露 board/', async () => {
@@ -112,6 +117,6 @@ describe('patchouli-go 跨三端纯插件 SessionStart 注入烟雾测试', () =
     const combined = `${res.stdout.toString()}\n${res.stderr.toString()}`
     expect(res.exitCode).toBe(0)
     expect(combined).toContain(CANARY_FILE)
-    expect(combined).not.toContain(BOARD_SECRET)
+    expect(combined).not.toContain(boardInfoFlag)
   }, 60_000)
 })

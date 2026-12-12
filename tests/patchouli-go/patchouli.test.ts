@@ -228,7 +228,7 @@ describe('绝对路径与 ~/ 环境路径作用域守卫', () => {
       'README.md': [
         'Bad link [root](/rules/INDEX.md)',
         '```bash',
-        'cat /Users/demo/secret.txt',
+        'cat /Users/demo/notes.txt',
         'cat /home/bob/data.txt',
         '```',
         'Safe placeholder: `/Users/<name>/`',

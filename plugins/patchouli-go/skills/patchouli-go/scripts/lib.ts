@@ -1118,6 +1118,54 @@ export interface MultiRepoIndexContext {
   indexCount: number
 }
 
+const MD_LIST_ITEM_RE = /^\s*[-*]\s+/
+const MD_CONTINUATION_RE = /^\s{2,}\S/
+
+const CJK_TRAILING_PUNCTUATION_RE = /[，、。；：]$/
+
+/** 仅提取 INDEX.md 中包含链接的真实指针条目，过滤冗余标题、引导废话与空占位说明 */
+export function extractIndexPointerLines(markdown: string): string[] {
+  const rawLines = markdown.split(LINE_SPLIT_RE)
+  const items: string[] = []
+  let current: string[] = []
+
+  const flush = () => {
+    if (current.length === 0) {
+      return
+    }
+    let merged = ''
+    for (const part of current) {
+      const trimmed = part.trim()
+      if (!merged) {
+        merged = trimmed
+      }
+      else {
+        merged += CJK_TRAILING_PUNCTUATION_RE.test(merged) ? trimmed : ` ${trimmed}`
+      }
+    }
+    if (MD_INLINE_LINK_RE.test(merged)) {
+      items.push(merged)
+    }
+    MD_INLINE_LINK_RE.lastIndex = 0
+    current = []
+  }
+
+  for (const line of rawLines) {
+    if (MD_LIST_ITEM_RE.test(line)) {
+      flush()
+      current.push(line)
+    }
+    else if (current.length > 0 && MD_CONTINUATION_RE.test(line)) {
+      current.push(line)
+    }
+    else {
+      flush()
+    }
+  }
+  flush()
+  return items
+}
+
 /** 聚合一个或多个知识经验仓库在本机适用的全部 INDEX.md，用于 SessionStart 自动注入 */
 export function renderMultiRepoIndexContext(options: {
   repoRoots: readonly string[]
@@ -1143,33 +1191,38 @@ export function renderMultiRepoIndexContext(options: {
     if (res.indexes.length === 0) {
       continue
     }
-    reposLoaded += 1
-    const repoDisplay = toDisplayPath(res.repoRoot, device.homeDir)
-    const tagsDisplay = res.activeTags.length > 0 ? res.activeTags.join(', ') : '(none)'
-    const lines: string[] = [
-      `## Repository: ${path.basename(res.repoRoot)} (${repoDisplay})`,
-      `host: ${res.hostname} (${res.platform}) | tags: ${tagsDisplay}`,
-    ]
-    for (const item of res.indexes) {
-      const label = item.scope === 'top' ? 'top' : `${item.scope}:${item.scopeName}`
-      const rawContent = fs.readFileSync(item.absPath, 'utf8').trimEnd()
-      const rewritten = rewriteIndexRelativeLinks(rawContent, item.absPath, device.homeDir)
-      lines.push(`\n### ${item.relPath} [${label}]`)
-      lines.push(rewritten)
-      indexCount += 1
+
+    const repoName = path.basename(res.repoRoot)
+    let repoHasEntries = false
+
+    for (const zone of ['rules', 'lessons'] as const) {
+      const zoneItems = res.indexes.filter(item => item.zone === zone)
+      const pointers: string[] = []
+      for (const item of zoneItems) {
+        const rawContent = fs.readFileSync(item.absPath, 'utf8').trimEnd()
+        const rewritten = rewriteIndexRelativeLinks(rawContent, item.absPath, device.homeDir)
+        const extracted = extractIndexPointerLines(rewritten)
+        if (extracted.length > 0) {
+          pointers.push(...extracted)
+          indexCount += 1
+        }
+      }
+      if (pointers.length > 0) {
+        repoHasEntries = true
+        sections.push(`## ${repoName} (${zone})\n${pointers.join('\n')}`)
+      }
     }
-    sections.push(lines.join('\n'))
+
+    if (repoHasEntries) {
+      reposLoaded += 1
+    }
   }
 
   if (sections.length === 0) {
     return { text: '', reposLoaded: 0, indexCount: 0 }
   }
 
-  const header = [
-    '[patchouli-go] 本机适用的知识经验仓库索引已由 SessionStart Hook 自动注入 (含顶层、设备分组与本机差异层)。',
-    '- 任务命中下方任一读取条件时，直接按链接路径读取目标文档，无需重复阅读仓库 AGENTS.md、运行 indexes.ts 或扫描目录。',
-    '- `board/` 讨论板仅在用户明确指明路径时读取，严禁主动列出或扫描 `board/`。',
-  ].join('\n')
+  const header = `[patchouli-go] Applicable indexes (host: ${device.hostname}): read the linked file directly when a trigger matches; open \`board/\` only from a user-given path.`
 
   return {
     text: `${header}\n\n${sections.join('\n\n')}`,

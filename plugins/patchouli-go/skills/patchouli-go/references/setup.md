@@ -24,24 +24,11 @@ bun <skill-dir>/scripts/init-config.ts
 
 ## 写入仓库级 `AGENTS.md`
 
-仓库根目录的 `AGENTS.md` 负责两件事：引导 Agent 遵循 `patchouli-go` 协作规范，以及声明本仓库的环境信息。
-写入时应包含以下内容：
+仓库根目录的 `AGENTS.md` 只放本仓库特有的环境信息与入口指针，不重复抄写 `SKILL.md` 已有规范：
 
-1. **规范指引**：指向已安装的 `patchouli-go/SKILL.md`，声明本仓库的 `rules/`、`lessons/`、`board/`、`hosts/` 均按其规范协作
-2. **本仓库定位与环境信息 (由当前环境填入)**：
-   - 仓库用途与消费范围 (哪些设备/项目会读取本仓库)
-   - 本仓库在各设备上的约定路径 (用 `~/` 写法，不写含用户名的绝对路径)
-   - 与其他知识经验仓库的单向引用边界 (如允许引用哪座仓库、禁止反向引用哪座仓库)
-   - **本机索引读取命令**：直接给出 `bun <仓库路径>/.agents/skills/patchouli-go/scripts/indexes.ts --cat`
-     (或去掉 `--cat` 仅列出路径)，由脚本自动识别本机 `hostname` 与 `host_tags`，不再手写冗长的下层读取说明
-3. **SSOT 与权限提醒**：
-   - 保持 Single Source of Truth：私有文档或进行中 session 有重复内容时优先改写为引用本仓库；对外公开项目仓库严禁引用本仓库
-   - 新建规则主题或经验话题仅在用户明确要求时执行；已有内容的读取与过时维护自动触发
-   - 讨论板入口由用户指明，不做扫描；白板写回先读、融合并优先区域编辑
-4. **并发写入与质量守卫**：
-   - 同机多 Agent 常规并发修改直接在仓库内区域编辑、只暂存自己改动的文件，避免整文件覆盖；
-     仅在预计有大量迁移或重构等高冲突改动时建立临时 git worktree
-   - 提交前确保通过 `lint.ts`，不跳过 git hooks
+1. **规范指针**：指向 `.agents/skills/patchouli-go/SKILL.md`
+2. **本仓库环境信息**：用途与消费设备范围、各设备约定路径 (`~/` 写法)、与其他知识经验仓库的单向引用边界
+3. **兜底索引命令**：给出 `bun <仓库路径>/.agents/skills/patchouli-go/scripts/indexes.ts --cat` (去掉 `--cat` 仅列出路径)，供未注入启动索引或压缩丢失后使用
 
 
 ## 写入仓库级 `README.md`
@@ -62,10 +49,9 @@ bun <skill-dir>/scripts/init-config.ts
 2. **直接指向知识经验仓库入口 (不在全局入口展开下层 `hosts/` 细节)**：
 
 ```markdown
-## 知识经验仓库
+## Knowledge & Experience Repositories
 
-若当前会话已由启动 Hook 自动注入本机索引，任务命中触发条件时直接按链接路径读取对应文档；
-若未注入或上下文压缩后丢失索引，再查阅以下知识经验仓库的入口 (`AGENTS.md`) 并运行其中的索引命令：
+When `[patchouli-go]` indexes are absent (e.g. after compaction), read the repo entry `AGENTS.md` and run its `indexes.ts --cat` command:
 
 - <仓库说明>：`~/<知识经验仓库路径>/AGENTS.md`
 ```

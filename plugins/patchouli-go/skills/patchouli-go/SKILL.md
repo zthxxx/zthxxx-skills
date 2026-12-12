@@ -108,23 +108,11 @@ description: 跨项目、跨设备、多 Agent 协同、Agent 与人协作的知
   供 lint 判断本机归属哪些 `hosts/<tag>/`
 
 
-## 核心原则：Single Source of Truth 与渐进式披露
+## Single Source of Truth 与按需读取
 
-**Single Source of Truth (SSOT)**
-
-凡与知识经验仓库主题相关的内容，尽量保持单一事实源。
-其他私有文档、session 或本地配置里如果出现与知识经验仓库重复的规则或经验，
-优先改为引用指向被 `patchouli-go` 管理的知识经验仓库，避免多处维护导致漂移。
-唯一的例外是对外公开的代码项目仓库 —— 公开项目文档必须保持自洽，不得直接引用任何私有知识经验仓库
-
-**分层索引与渐进式披露 (Progressive Disclosure)**
-
-全局入口与知识经验仓库之间采用跨客户端兼容的分层索引与渐进式披露机制 (不依赖特定客户端的 `@` 展开语法)，运转方式与 Coding Agent 加载 skills 一致：
-
-1. **获取本机适用索引**：若当前会话启动时已自动注入本机索引，直接按索引中的路径读取命中文档；
-   若未注入或上下文压缩后丢失，查阅全局 `AGENTS.md` / `CLAUDE.md` 指向的知识经验仓库 `AGENTS.md`，
-   运行 `bun <skill-dir>/scripts/indexes.ts --cat` 解析本机适用的顶层、`hosts/<tag>/` 与 `hosts/<hostname -s>/` 索引
-2. **按需展开正文、禁止扫描 `board/`**：仅在任务命中对应读取条件时读取具体规则或经验文件，不主动扫描仓库目录或 `board/`
+- **SSOT**：私有文档、session 或本地配置与知识经验仓库重复时，改为引用指向知识经验仓库；对外公开项目保持自洽，不引用私有知识经验仓库
+- **按需读取**：启动已注入 `[patchouli-go]` 索引时直接按链接读取命中文档；未注入时经仓库 `AGENTS.md` 运行 `indexes.ts --cat` 获取本机索引
+- **讨论板边界**：仅在用户明确给出路径时打开 `board/` 白板
 
 
 ## Lint 检查 与多 Agent 并发

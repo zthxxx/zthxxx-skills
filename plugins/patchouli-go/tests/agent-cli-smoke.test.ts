@@ -9,8 +9,8 @@
  *   4. 同时校验缺失全局配置时 session-start-hook.ts 返回非零退出码
  *
  * 用法：
- *   bun test plugins/patchouli-go/tests/agent-cli-smoke.test.ts
- *   SKIP_AGENT_CLI_SMOKE=1 bun test plugins/patchouli-go/tests/   # 离线或仅跑快速单测时跳过三端实测
+ *   bun test agent-cli-smoke.test.ts
+ *   SKIP_AGENT_CLI_SMOKE=1 bun test   # 离线或仅跑快速单测时跳过三端实测
  */
 
 import fs from 'node:fs'

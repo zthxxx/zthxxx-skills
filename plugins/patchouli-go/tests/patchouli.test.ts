@@ -5,7 +5,7 @@
  * 替换 hostname、platform、homeDir 与 pathExists，绝不使用 mock/spy。
  * 采用固定种子 PRNG (mulberry32) 做 property-based 不变量测试，并辅以真实 git hook 端到端验证。
  *
- * 用法: bun test plugins/patchouli-go/tests/patchouli.test.ts
+ * 用法: bun test patchouli.test.ts
  */
 
 import type { DeviceContext, PatchouliConfig, RepoSnapshot } from '../skills/patchouli-go/scripts/lib'
@@ -449,8 +449,10 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
       path.join(repoA, 'patchouli-go.yaml'),
       '# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nhost_tags:\n  linux-servers:\n    os: [linux]\n',
     )
-    fs.writeFileSync(path.join(repoA, 'rules/INDEX.md'), '# Top\n- Read [foo.md](foo.md)\n')
+    fs.writeFileSync(path.join(repoA, 'rules/INDEX.md'), '# Top\n\nIntro line\n\n- Read [foo.md](foo.md)\n')
     fs.writeFileSync(path.join(repoA, 'hosts/linux-servers/rules/INDEX.md'), '# Linux\n- Read [bar.md](bar.md)\n')
+    fs.mkdirSync(path.join(repoA, 'lessons'), { recursive: true })
+    fs.writeFileSync(path.join(repoA, 'lessons/INDEX.md'), '# Lessons\n\n*(暂无条目)*\n')
 
     const rendered = renderMultiRepoIndexContext({
       repoRoots: ['~/repo-a', '~/does-not-exist'],
@@ -458,8 +460,11 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
     })
     expect(rendered.reposLoaded).toBe(1)
     expect(rendered.indexCount).toBe(2)
+    expect(rendered.text).toContain('## repo-a (rules)')
     expect(rendered.text).toContain('[foo.md](~/repo-a/rules/foo.md)')
     expect(rendered.text).toContain('[bar.md](~/repo-a/hosts/linux-servers/rules/bar.md)')
+    expect(rendered.text).not.toContain('Intro line')
+    expect(rendered.text).not.toContain('repo-a (lessons)')
 
     expect(detectHookFormatFromStdin('{"hook_event_name":"SessionStart"}')).toBe('claude')
     expect(detectHookFormatFromStdin('{"hookEventName":"SessionStart","conversationId":"1"}')).toBe('agy')
@@ -479,7 +484,7 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
       .quiet()
       .text()
     const parsedCli = JSON.parse(cliOut)
-    expect(parsedCli.injectSteps[0].systemMessage.systemMessage).toContain('hosts/linux-servers/rules/INDEX.md')
+    expect(parsedCli.injectSteps[0].systemMessage.systemMessage).toContain('hosts/linux-servers/rules/bar.md')
   })
 
   test('固定全局配置 (~/.config/patchouli-go/patchouli-go.yaml) 缺失、为空或目录不存在时严格报错，合规时正常注入', async () => {
@@ -535,7 +540,7 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
       .quiet()
       .text()
     const parsed = JSON.parse(hookOut)
-    expect(parsed.hookSpecificOutput.additionalContext).toContain('Repository: kb-one')
+    expect(parsed.hookSpecificOutput.additionalContext).toContain('## kb-one (rules)')
     expect(parsed.hookSpecificOutput.additionalContext).toContain('[a.md](~/kb-one/rules/a.md)')
 
     // 4. 移除后 repos 为空 -> 报错 exit 1

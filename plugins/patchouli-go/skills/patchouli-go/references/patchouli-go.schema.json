@@ -1,18 +1,28 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://raw.githubusercontent.com/zthxxx/zthxxx-skills/main/skills/patchouli-go/references/patchouli-go.schema.json",
+  "$id": "https://raw.githubusercontent.com/zthxxx/zthxxx-skills/main/plugins/patchouli-go/skills/patchouli-go/references/patchouli-go.schema.json",
   "title": "patchouli-go Repository Configuration",
-  "description": "Optional configuration schema for patchouli-go.yaml. Only needed when declaring device group tags (host_tags) for hosts/<tag>/; must not be left empty when present.",
+  "description": "Repository-level configuration schema for patchouli-go.yaml. Declares required repository scope metadata, optional collaboration entry file, and optional device group tags (host_tags) for hosts/<tag>/.",
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "host_tags"
+    "scope"
   ],
   "properties": {
+    "scope": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Required concise statement of what this knowledge-experience repository covers, its target devices/audience, and sharing boundaries. Rendered under Scope during SessionStart injection."
+    },
+    "entry": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional repository-relative entry file to read before collaborating in this repository. Defaults to AGENTS.md."
+    },
     "host_tags": {
       "type": "object",
       "minProperties": 1,
-      "description": "Mapping from device group tag (matching hosts/<tag>/) to matching predicates for the current machine.",
+      "description": "Optional mapping from device group tag (matching hosts/<tag>/) to matching predicates for the current machine.",
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,

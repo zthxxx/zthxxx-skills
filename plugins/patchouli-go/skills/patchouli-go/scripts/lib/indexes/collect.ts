@@ -1,17 +1,28 @@
 /**
- * 阶段 2 (收集与解析)：遍历多座知识经验仓库，读取本机适用的 INDEX.md，
- * 重写相对链接并抽取结构化指针列表，产出与展示模板完全解耦的 IndexSection[]
+ * 阶段 2 (收集与解析)：遍历多座知识经验仓库，校验仓库 patchouli-go.yaml (scope / entry / host_tags)，
+ * 读取本机适用的 INDEX.md，将相对链接改写为仓内相对路径并抽取指针条目，
+ * 按「仓库 → 分区」层级产出与展示模板完全解耦的 CollectedIndexes
  */
 
-import type { CollectedIndexSections, DeviceContext, IndexSection, IndexZone } from '../types'
+import type {
+  CollectedIndexes,
+  CollectedRepoIndexes,
+  DeviceContext,
+  IndexZone,
+  RepoConfigLoadIssue,
+  ZoneIndexSection,
+} from '../types'
 import fs from 'node:fs'
 import path from 'node:path'
-import { extractIndexPointerLines, rewriteIndexRelativeLinks } from '../markdown'
-import { defaultDeviceContext, expandTildePath } from '../paths'
+import { defaultUserConfigPath } from '../config/global-config'
+import { loadConfigFromDisk } from '../config/repo-config'
+import { extractIndexPointerLines, rewriteIndexLinksToRepoRelative } from '../markdown'
+import { defaultDeviceContext, expandTildePath, toDisplayPath } from '../paths'
 import { resolveApplicableIndexes } from './resolve'
 
-export interface CollectIndexSectionsOptions {
+export interface CollectIndexesOptions {
   repoRoots: readonly string[]
+  configDisplayPath?: string
   device?: DeviceContext
   zones?: readonly IndexZone[]
   readFile?: (absPath: string) => string
@@ -19,13 +30,15 @@ export interface CollectIndexSectionsOptions {
 
 const DEFAULT_ZONES: readonly IndexZone[] = ['rules', 'lessons']
 
-export function collectRepoIndexSections(options: CollectIndexSectionsOptions): CollectedIndexSections {
+export function collectRepoIndexSections(options: CollectIndexesOptions): CollectedIndexes {
   const device = options.device ?? defaultDeviceContext()
   const pathExists = device.pathExists ?? (absPath => fs.existsSync(absPath))
   const readFile = options.readFile ?? (absPath => fs.readFileSync(absPath, 'utf8'))
   const zones = options.zones && options.zones.length > 0 ? options.zones : DEFAULT_ZONES
+  const configDisplayPath = options.configDisplayPath ?? toDisplayPath(defaultUserConfigPath(device.homeDir), device.homeDir)
 
-  const sections: IndexSection[] = []
+  const repos: CollectedRepoIndexes[] = []
+  const configErrors: RepoConfigLoadIssue[] = []
   let reposLoaded = 0
   let indexCount = 0
 
@@ -34,8 +47,19 @@ export function collectRepoIndexSections(options: CollectIndexSectionsOptions): 
     if (!pathExists(repoRoot)) {
       continue
     }
+
+    const loaded = loadConfigFromDisk(repoRoot, { pathExists, readFile })
+    if (loaded.errors.length > 0) {
+      configErrors.push({
+        repoRoot,
+        message: loaded.errors.map(e => `${e.message} (${e.fix})`).join('; '),
+      })
+      continue
+    }
+
     const resolved = resolveApplicableIndexes({
       repoRoot,
+      config: loaded.config,
       device,
       zones,
     })
@@ -43,8 +67,7 @@ export function collectRepoIndexSections(options: CollectIndexSectionsOptions): 
       continue
     }
 
-    const repoName = path.basename(resolved.repoRoot)
-    let repoHasEntries = false
+    const repoZones: ZoneIndexSection[] = []
 
     for (const zone of zones) {
       const zoneEntries = resolved.indexes.filter(item => item.zone === zone)
@@ -53,7 +76,7 @@ export function collectRepoIndexSections(options: CollectIndexSectionsOptions): 
 
       for (const entry of zoneEntries) {
         const rawContent = readFile(entry.absPath).trimEnd()
-        const rewritten = rewriteIndexRelativeLinks(rawContent, entry.absPath, device.homeDir)
+        const rewritten = rewriteIndexLinksToRepoRelative(rawContent, entry.absPath, resolved.repoRoot, device.homeDir)
         const pointers = extractIndexPointerLines(rewritten)
         if (pointers.length > 0) {
           items.push(...pointers)
@@ -63,10 +86,7 @@ export function collectRepoIndexSections(options: CollectIndexSectionsOptions): 
       }
 
       if (items.length > 0) {
-        repoHasEntries = true
-        sections.push({
-          repoName,
-          repoRoot: resolved.repoRoot,
+        repoZones.push({
           zone,
           sourceIndexCount,
           items,
@@ -74,15 +94,25 @@ export function collectRepoIndexSections(options: CollectIndexSectionsOptions): 
       }
     }
 
-    if (repoHasEntries) {
+    if (repoZones.length > 0) {
       reposLoaded += 1
+      repos.push({
+        repoName: path.basename(resolved.repoRoot),
+        repoRoot: resolved.repoRoot,
+        repoDisplayPath: toDisplayPath(resolved.repoRoot, device.homeDir),
+        scope: loaded.config.scope,
+        entry: loaded.config.entry,
+        zones: repoZones,
+      })
     }
   }
 
   return {
     hostname: device.hostname,
+    configDisplayPath,
     reposLoaded,
     indexCount,
-    sections,
+    repos,
+    configErrors,
   }
 }

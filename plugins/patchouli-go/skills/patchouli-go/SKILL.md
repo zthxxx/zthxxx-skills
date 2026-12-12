@@ -31,13 +31,14 @@ description: 跨项目、跨设备、多 Agent 协同、Agent 与人协作的知
 <知识经验仓库>/
 ├── AGENTS.md          # 由 setup 写入的协作指引 + 本仓库路径、设备与引用边界
 ├── README.md          # 由 setup 写入的人类阅读概览
-├── patchouli-go.yaml  # 仓库差异配置 (带字段注释与 YAML Schema 校验)
+├── patchouli-go.yaml  # 仓库元信息配置 (必填 scope、可选 entry 与 host_tags，带 Schema 校验)
 ├── rules/             # 规则区：长期遵守的操作约定
-│   ├── INDEX.md       # 规则分层索引 (使用动作 → 规则文件)
+│   ├── INDEX.md       # 规则目录索引 (稳定规范主题概览)
 │   └── <topic>.md
 ├── lessons/           # 经验区：跨项目复用的排坑结论、技巧与实测
-│   ├── INDEX.md       # 经验总索引 (消费方场景/症状 → 经验文件)
+│   ├── INDEX.md       # 经验总索引 (指向各主题目录)
 │   └── <topic>/
+│       ├── INDEX.md   # 可选：目录下文档较多时的主题子索引
 │       └── <slug>.md
 ├── board/             # 讨论板：跨项目异步协作白板
 │   └── <YYMMDDHHmm>-<slug>/
@@ -57,17 +58,19 @@ description: 跨项目、跨设备、多 Agent 协同、Agent 与人协作的知
 
 ### 规则 `rules/`
 
-- **组织**：一个主题一个文件，`rules/INDEX.md` 用消费方动作描述读取条件 (例如「使用某 CLI 前」「编写测试前」)
+- **组织**：一个主题一个文件 (或主题目录)；`rules/INDEX.md` 作为稳定的指路目录，简明交代各规范主题定位，
+  不把内部具体子命令、特定域名或高频变动细节写死进总索引，由 Agent 按任务上下文自行决定是否查阅
 - **新建权限**：Agent 默认不主动新建规则主题，仅在用户明确要求时创建
 - **读取与维护**：由 Agent 自动触发；实战中发现已有规则过时或有误时直接更新
 
 
 ### 经验 `lessons/`
 
-- **组织**：按话题分目录、一条独立结论一个文件；`lessons/INDEX.md` 必须站在**消费方视角**写读取条件或症状，
-  不写产出方项目名。新增或删除经验时，在同一个 commit 中同步更新 `INDEX.md`
+- **组织**：按话题分目录、一条独立结论一个文件；顶层 `lessons/INDEX.md` 指向**主题目录** (如 `lessons/<topic>/`)
+  并概括该话题讨论范围，不把零散叶子文件与细碎症状摊平到顶层索引。主题目录内可自由拆分多篇文档，
+  文档较多时在目录内维护子 `INDEX.md`；新增话题目录或调整顶层结构时，在同一个 commit 中同步更新顶层 `INDEX.md`
 - **新建与迁移权限**：Agent 默认不主动新建话题或迁入新经验，仅在用户明确要求往指定知识经验仓库写入或迁移时执行
-- **读取与维护**：由 Agent 自动触发；命中索引条件或用户直接给出目录路径时主动读取，发现过时、修正或补充实测时直接维护
+- **读取与维护**：由 Agent 自动触发；结合任务上下文判断话题相关或用户直接给出目录路径时主动读取，发现过时、修正或补充实测时直接维护
 - **元信息与来源**：建议在 frontmatter 记录 `symptom`、`conclusion`、`applies-to`、`verified`、`status`
   (`current` 或 `superseded by <路径>`) 与一手 `sources` (`<仓库>@<commit>` 与文档锚点，未推送时注明)。
   被取代的旧经验保留文件并在 `status` 指向新文件，保护外部链接不断；未核实的推测明确标「未核实」
@@ -93,19 +96,21 @@ description: 跨项目、跨设备、多 Agent 协同、Agent 与人协作的知
 - **路径写法**：仓库内引用一律用相对路径，引用仓库外路径统一用 `~/` 开头，禁止出现包含用户名的绝对路径
 
 
-## 配置文件 `patchouli-go.yaml` (按需创建)
+## 配置文件 `patchouli-go.yaml`
 
 仓库目录结构 (`rules/`、`lessons/`、`board/`、`hosts/`) 均由本 skill 固定约定，无需在配置里重复声明。
-`patchouli-go.yaml` **仅在启用 `hosts/<tag>/` 并需要声明 `host_tags` 时创建**；若本仓库不需要按设备类别分组，可省略该文件。
-一旦存在该文件，不得留空或写空字段，模板见 [patchouli-go.template.yaml](references/patchouli-go.template.yaml)
+每座受 `patchouli-go` 管理的知识经验仓库根目录均须提供 `patchouli-go.yaml` 以声明仓库定位 (`scope`)，
+不得留空或写空字段，模板见 [patchouli-go.template.yaml](references/patchouli-go.template.yaml)
 (可运行 `bun <skill-dir>/scripts/init-config.ts` 生成)，
 顶部须通过 `# yaml-language-server: $schema=...` 指向 [patchouli-go.schema.json](references/patchouli-go.schema.json)
 (或对应公开 raw Schema URL) 并带 `%YAML 1.2` 与 `---` 标记
 
 配置字段：
 
-- `host_tags`：声明每个设备分组 `<tag>` 的匹配条件 (`hostnames`、`hostname_patterns`、`os`)，
-  供 lint 判断本机归属哪些 `hosts/<tag>/`
+- `scope` (必填)：一句话说明本仓库的定位、消费范围与边界，供 `SessionStart` 注入与维护者直接了解归仓口径
+- `entry` (可选，默认 `AGENTS.md`)：仓库内协作消费前应先阅读的入口文件相对路径
+- `host_tags` (可选)：仅在启用 `hosts/<tag>/` 时声明各设备分组 `<tag>` 的匹配条件 (`hostnames`、`hostname_patterns`、`os`)，
+  供索引发现与 lint 判断本机归属哪些 `hosts/<tag>/`
 
 
 ## 核心原则：Single Source of Truth 与渐进式披露
@@ -121,10 +126,10 @@ description: 跨项目、跨设备、多 Agent 协同、Agent 与人协作的知
 
 全局入口与知识经验仓库之间采用跨客户端兼容的分层索引与渐进式披露机制 (不依赖特定客户端的 `@` 展开语法)，运转方式与 Coding Agent 加载 skills 一致：
 
-1. **获取本机适用索引**：若当前会话启动时已自动注入本机索引，直接按索引中的路径读取命中文档；
+1. **获取本机适用索引**：若当前会话启动时已自动注入 `<patchouli-go-inject-index>` 目录地图，按任务相关性直接查阅对应目录或文档；
    若未注入或上下文压缩后丢失，查阅全局 `AGENTS.md` / `CLAUDE.md` 指向的知识经验仓库 `AGENTS.md`，
    运行 `bun <skill-dir>/scripts/indexes.ts --cat` 解析本机适用的顶层、`hosts/<tag>/` 与 `hosts/<hostname -s>/` 索引
-2. **按需展开正文、不主动扫描 `board/`**：仅在任务命中对应读取条件时读取具体规则或经验文件，非用户要求不主动扫描仓库目录或 `board/`
+2. **按需展开正文、不主动扫描 `board/`**：根据目录地图自主判断需要下钻的规则文件或经验主题目录，非用户要求不主动扫描仓库目录或 `board/`
 
 
 
@@ -133,9 +138,9 @@ description: 跨项目、跨设备、多 Agent 协同、Agent 与人协作的知
 - **运行方式**：`bun <skill-dir>/scripts/lint.ts` (默认检查暂存区 `--staged`，全量检查加 `--all`)；
   安装 git hooks 运行 `bun <skill-dir>/scripts/install-hooks.ts`
 - **阻断检查项** (只有错误、没有警告；只拦暂存区本次引入的问题；密钥与禁词等通用安全/拼写检查交由 `gitleaks`、`cspell` 等专门工具处理)：
-  1. 若存在 `patchouli-go.yaml`，必须非空、顶部带 `$schema` 与 `%YAML 1.2` 声明，且包含非空的 `host_tags` 配置
+  1. 仓库根目录必须存在非空 `patchouli-go.yaml`，顶部带 `$schema` 与 `%YAML 1.2` 声明，包含非空必填字段 `scope`，以及合法的可选 `entry` / `host_tags`
   2. 正文相对链接与 `#anchor` 指向有效 (跳过代码块、inline code 说明路径及 `<...>` 占位)
-  3. `rules/` 与 `lessons/` (含 `hosts/` 下目录) 的所有文档均被所属 `INDEX.md` 链接
+  3. `rules/` 与 `lessons/` (含 `hosts/` 下目录) 的所有文档均可通过所属 `INDEX.md` (直连文件、链接主题目录或经主题子 `INDEX.md`) 到达
   4. 全文 (含代码块) 无绝对路径 (`/Users/<user>/`、`/home/<user>/`、`/root/` 与 `/` 开头仓内链接)
   5. `~/` 环境路径存在性：顶层在每台设备校验，缺失即报错提醒建齐环境；
      `hosts/<tag>/` 仅在匹配该 tag 的设备校验；`hosts/<hostname>/` 仅在本机校验 (含 `<...>` 或 `*` 占位的跳过)

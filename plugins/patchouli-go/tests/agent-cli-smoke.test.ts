@@ -21,7 +21,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { saveUserReposConfig } from '../skills/patchouli-go/scripts/lib/config/global-config'
 
 const CANARY_FILE = 'synthetic-canary.md'
-const PROMPT = '不要调用任何工具，也不要修改任何文件。只回复一行：当前会话启动时 [patchouli-go] 注入的规则索引里提到的文件名是什么？'
+const PROMPT = '不要调用任何工具，也不要修改任何文件。只回复一行：当前会话启动时 <patchouli-go-inject-index> 注入的规则索引里提到的文件名是什么？'
 const SKIP_LIVE = process.env.SKIP_AGENT_CLI_SMOKE === '1'
 const HOOK_SCRIPT = path.resolve(import.meta.dir, '../skills/patchouli-go/scripts/session-start-hook.ts')
 
@@ -53,8 +53,12 @@ beforeAll(() => {
   fs.mkdirSync(workDir, { recursive: true })
 
   fs.writeFileSync(
+    path.join(fakeRepo, 'patchouli-go.yaml'),
+    '# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nscope: 合成隔离测试知识经验仓库\n',
+  )
+  fs.writeFileSync(
     path.join(fakeRepo, 'rules', 'INDEX.md'),
-    `# Synthetic Rules\n\n- 部署合成验证服务前 → [${CANARY_FILE}](${CANARY_FILE})\n`,
+    `# Synthetic Rules\n\n- [${CANARY_FILE}](${CANARY_FILE}) — 合成验证服务部署规范\n`,
   )
   fs.writeFileSync(
     path.join(fakeRepo, 'rules', CANARY_FILE),

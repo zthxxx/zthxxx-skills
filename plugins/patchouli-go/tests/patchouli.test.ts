@@ -36,7 +36,11 @@ import { collectRepoIndexSections } from '../skills/patchouli-go/scripts/lib/ind
 import { loadSessionStartTemplate, renderSessionStartContext } from '../skills/patchouli-go/scripts/lib/indexes/render'
 import { resolveApplicableIndexes } from '../skills/patchouli-go/scripts/lib/indexes/resolve'
 import { lintRepository, runLint } from '../skills/patchouli-go/scripts/lib/lint/engine'
-import { rewriteIndexRelativeLinks, slugifyGitHubHeading } from '../skills/patchouli-go/scripts/lib/markdown'
+import {
+  rewriteIndexLinksToRepoRelative,
+  rewriteIndexRelativeLinks,
+  slugifyGitHubHeading,
+} from '../skills/patchouli-go/scripts/lib/markdown'
 import { inferInstalledRepoRoot } from '../skills/patchouli-go/scripts/lib/paths'
 
 const tempDirs: string[] = []
@@ -93,16 +97,30 @@ function makeDevice(overrides: Partial<DeviceContext> = {}): DeviceContext {
   }
 }
 
-describe('patchouli-go.yaml 解析、非空校验、模板与设备 tag 匹配', () => {
-  test('无配置文件时允许默认通过；有配置文件时完整解析 host_tags', () => {
+describe('patchouli-go.yaml 解析、必填 scope / 可选 entry 与 host_tags 校验', () => {
+  test('缺失配置文件时报错；仅填 scope 即可通过；完整解析 entry 与 host_tags', () => {
     const noCfg = loadConfigFromSnapshot(makeSnapshot({ 'README.md': '# Simple\n' }))
-    expect(noCfg.errors).toEqual([])
-    expect(noCfg.config).toEqual(DEFAULT_CONFIG)
+    expect(noCfg.errors.length).toBeGreaterThan(0)
+    expect(noCfg.errors[0]!.message).toContain('patchouli-go.yaml')
 
-    const yaml = [
+    const minimalYaml = [
       '# yaml-language-server: $schema=./references/patchouli-go.schema.json',
       '%YAML 1.2',
       '---',
+      'scope: 单设备测试知识经验仓库',
+    ].join('\n')
+    const minimal = parsePatchouliYaml(minimalYaml)
+    expect(minimal.errors).toEqual([])
+    expect(minimal.config.scope).toBe('单设备测试知识经验仓库')
+    expect(minimal.config.entry).toBe('AGENTS.md')
+    expect(minimal.config.host_tags).toEqual({})
+
+    const fullYaml = [
+      '# yaml-language-server: $schema=./references/patchouli-go.schema.json',
+      '%YAML 1.2',
+      '---',
+      'scope: 跨设备共享知识经验仓库',
+      'entry: ./docs/ENTRY.md',
       'host_tags:',
       '  linux-servers:',
       '    os: [linux]',
@@ -111,21 +129,36 @@ describe('patchouli-go.yaml 解析、非空校验、模板与设备 tag 匹配',
       '    hostnames: [workstation-a, workstation-b]',
     ].join('\n')
 
-    const { config, errors } = parsePatchouliYaml(yaml)
+    const { config, errors } = parsePatchouliYaml(fullYaml)
     expect(errors).toEqual([])
+    expect(config.scope).toBe('跨设备共享知识经验仓库')
+    expect(config.entry).toBe('docs/ENTRY.md')
     expect(resolveDeviceTags(config, { hostname: 'dev-node-01', platform: 'linux' })).toEqual(['linux-servers'])
     expect(resolveDeviceTags(config, { hostname: 'workstation-a', platform: 'darwin' })).toEqual(['mac-work'])
     expect(resolveDeviceTags(config, { hostname: 'other-linux', platform: 'linux' })).toEqual([])
   })
 
-  test('空文件、仅注释、缺 $schema、缺 %YAML 1.2、空 host_tags 或未定义字段均返回 invalid-config', () => {
+  test('空文件、仅注释、缺 $schema、缺 %YAML 1.2、缺 scope、非法 entry、空 host_tags 或未定义字段均返回 invalid-config', () => {
     expect(parsePatchouliYaml('').errors.length).toBeGreaterThan(0)
     expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\n# only comments\n').errors.length).toBeGreaterThan(0)
-    expect(parsePatchouliYaml('%YAML 1.2\n---\nhost_tags:\n  a: { os: [linux] }\n').errors.some(e => e.message.includes('$schema'))).toBe(true)
-    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nhost_tags:\n  a: { os: [linux] }\n').errors.some(e => e.message.includes('%YAML 1.2'))).toBe(true)
-    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nhost_tags: {}\n').errors.length).toBeGreaterThan(0)
-    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nunknown_key: true\n').errors.some(e => e.message.includes('unknown_key'))).toBe(true)
-    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nhost_tags: [unclosed').errors.length).toBeGreaterThan(0)
+    expect(parsePatchouliYaml('%YAML 1.2\n---\nscope: demo\n').errors.some(e => e.message.includes('$schema'))).toBe(true)
+    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\nscope: demo\n').errors.some(e => e.message.includes('%YAML 1.2'))).toBe(true)
+    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nhost_tags:\n  a: { os: [linux] }\n').errors.some(e => e.message.includes('scope'))).toBe(true)
+    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nscope: demo\nentry: ../escape.md\n').errors.some(e => e.message.includes('entry'))).toBe(true)
+    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nscope: demo\nhost_tags: {}\n').errors.length).toBeGreaterThan(0)
+    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nscope: demo\nunknown_key: true\n').errors.some(e => e.message.includes('unknown_key'))).toBe(true)
+    expect(parsePatchouliYaml('# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nscope: demo\nhost_tags: [unclosed').errors.length).toBeGreaterThan(0)
+  })
+
+  test('显式声明的 entry 文件不存在时触发 invalid-config', () => {
+    const cfg = parsePatchouliYaml('# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nscope: demo\nentry: docs/MISSING.md\n')
+    expect(cfg.errors).toEqual([])
+    const res = runLint({
+      snapshot: makeSnapshot({ 'README.md': '# Demo\n' }),
+      config: cfg.config,
+      device: makeDevice(),
+    })
+    expect(res.issues.map(i => `${i.file}:${i.rule}`)).toEqual(['patchouli-go.yaml:invalid-config'])
   })
 
   test('内置模板与 init-config.ts 产出直接通过校验', async () => {
@@ -162,6 +195,34 @@ describe('Markdown 链接、锚点与索引可达性 (property-based)', () => {
       const res = runLint({ snapshot, config: DEFAULT_CONFIG, device: makeDevice() })
       expect(res.issues).toEqual([])
     }
+  })
+
+  test('lessons/INDEX.md 支持指向主题目录，且存在主题子 INDEX.md 时递归校验两层可达性', () => {
+    // 1. 无子 INDEX.md：顶层直接链接主题目录即可覆盖目录内全部文档
+    const dirLinked = makeSnapshot({
+      'lessons/INDEX.md': '# Lessons\n\n- [topic-a/](topic-a/) — 主题 A 讨论\n',
+      'lessons/topic-a/note-1.md': '# Note 1\n',
+      'lessons/topic-a/note-2.md': '# Note 2\n',
+    })
+    expect(runLint({ snapshot: dirLinked, config: DEFAULT_CONFIG, device: makeDevice() }).issues).toEqual([])
+
+    // 2. 有子 INDEX.md：顶层链接目录覆盖子索引，子索引负责覆盖其下文档 (漏链则拦截)
+    const nestedOk = makeSnapshot({
+      'lessons/INDEX.md': '# Lessons\n\n- [topic-b/](topic-b/) — 主题 B 讨论\n',
+      'lessons/topic-b/INDEX.md': '# Topic B\n\n- [doc-1.md](doc-1.md)\n',
+      'lessons/topic-b/doc-1.md': '# Doc 1\n',
+    })
+    expect(runLint({ snapshot: nestedOk, config: DEFAULT_CONFIG, device: makeDevice() }).issues).toEqual([])
+
+    const nestedMissing = makeSnapshot({
+      'lessons/INDEX.md': '# Lessons\n\n- [topic-b/](topic-b/) — 主题 B 讨论\n',
+      'lessons/topic-b/INDEX.md': '# Topic B\n\n- [doc-1.md](doc-1.md)\n',
+      'lessons/topic-b/doc-1.md': '# Doc 1\n',
+      'lessons/topic-b/orphan.md': '# Orphan\n',
+    })
+    const res = runLint({ snapshot: nestedMissing, config: DEFAULT_CONFIG, device: makeDevice() })
+    expect(res.issues.map(i => `${i.file}:${i.rule}`)).toEqual(['lessons/topic-b/orphan.md:missing-index-entry'])
+    expect(res.issues[0]!.message).toContain('lessons/topic-b/INDEX.md')
   })
 
   test('未挂入 INDEX.md 的规则与经验必定触发 missing-index-entry', () => {
@@ -363,6 +424,8 @@ describe('真实 git 仓库与 hooks 端到端验证', () => {
 describe('indexes.ts 本机适用索引范围解析', () => {
   test('按 顶层 → 命中的 hosts/<tag> → hosts/<hostname> 顺序返回实际存在的索引', () => {
     const config: PatchouliConfig = {
+      ...DEFAULT_CONFIG,
+      scope: '测试多设备仓库',
       host_tags: {
         'linux-servers': { os: ['linux'] },
         'mac-common': { os: ['darwin'] },
@@ -414,7 +477,7 @@ describe('indexes.ts 本机适用索引范围解析', () => {
     fs.mkdirSync(path.join(repoDir, 'hosts/linux-servers/rules'), { recursive: true })
     fs.writeFileSync(
       path.join(repoDir, 'patchouli-go.yaml'),
-      '# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nhost_tags:\n  linux-servers:\n    os: [linux]\n',
+      '# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nscope: CLI 索引测试仓库\nhost_tags:\n  linux-servers:\n    os: [linux]\n',
     )
     fs.writeFileSync(path.join(repoDir, 'rules/INDEX.md'), '# Top Rules\n- top-item\n')
     fs.writeFileSync(path.join(repoDir, 'hosts/linux-servers/rules/INDEX.md'), '# Linux Rules\n- linux-item\n')
@@ -431,54 +494,93 @@ describe('indexes.ts 本机适用索引范围解析', () => {
   })
 })
 
-describe('session-start-hook 与客户端 Hook 安装器', () => {
-  test('rewriteIndexRelativeLinks 将索引中的相对链接解析为可直接读取的 ~/ 路径', () => {
-    const out = rewriteIndexRelativeLinks(
-      '- 规则 A → [tool.md](tool.md)\n- 规则 B → [sub.md](topic/sub.md#sec)\n- 外链 → [web](https://example.com)',
+describe('session-start-hook 与分层模板渲染', () => {
+  test('rewriteIndexRelativeLinks 与 rewriteIndexLinksToRepoRelative 正确改写文件与目录链接', () => {
+    const homeOut = rewriteIndexRelativeLinks(
+      '- 规则 A → [tool.md](tool.md)\n- 规则 B → [sub.md](topic/sub.md#sec)\n- 目录 → [topic/](topic/)\n- 外链 → [web](https://example.com)',
       '/Users/demo/kb/rules/INDEX.md',
       '/Users/demo',
     )
-    expect(out).toContain('[tool.md](~/kb/rules/tool.md)')
-    expect(out).toContain('[sub.md](~/kb/rules/topic/sub.md#sec)')
-    expect(out).toContain('[web](https://example.com)')
+    expect(homeOut).toContain('[tool.md](~/kb/rules/tool.md)')
+    expect(homeOut).toContain('[sub.md](~/kb/rules/topic/sub.md#sec)')
+    expect(homeOut).toContain('[topic/](~/kb/rules/topic/)')
+    expect(homeOut).toContain('[web](https://example.com)')
+
+    const repoRelTop = rewriteIndexLinksToRepoRelative(
+      '- [tool.md](tool.md)\n- [runtime-topic/](runtime-topic/)\n- [escape.md](../../other-kb/a.md)',
+      '/Users/demo/kb/lessons/INDEX.md',
+      '/Users/demo/kb',
+      '/Users/demo',
+    )
+    expect(repoRelTop).toContain('[tool.md](lessons/tool.md)')
+    expect(repoRelTop).toContain('[runtime-topic/](lessons/runtime-topic/)')
+    expect(repoRelTop).toContain('[escape.md](~/other-kb/a.md)')
+
+    const repoRelHost = rewriteIndexLinksToRepoRelative(
+      '- [host-ops.md](host-ops.md)',
+      '/Users/demo/kb/hosts/workstation-a/rules/INDEX.md',
+      '/Users/demo/kb',
+      '/Users/demo',
+    )
+    expect(repoRelHost).toContain('[host-ops.md](hosts/workstation-a/rules/host-ops.md)')
   })
 
-  test('renderMultiRepoIndexContext 与 session-start-hook.ts 支持三端输出协议与缺仓 fail-open', async () => {
+  test('分层收集、三段模板渲染与三端输出协议', async () => {
     const fakeHome = makeTempDir('patchouli-hook-home-')
     const repoA = path.join(fakeHome, 'repo-a')
     fs.mkdirSync(path.join(repoA, 'rules'), { recursive: true })
     fs.mkdirSync(path.join(repoA, 'hosts/linux-servers/rules'), { recursive: true })
     fs.writeFileSync(
       path.join(repoA, 'patchouli-go.yaml'),
-      '# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nhost_tags:\n  linux-servers:\n    os: [linux]\n',
+      [
+        '# yaml-language-server: $schema=./s.json',
+        '%YAML 1.2',
+        '---',
+        'scope: 共享测试知识经验仓库 (Linux 与 Mac)',
+        'entry: GUIDE.md',
+        'host_tags:',
+        '  linux-servers:',
+        '    os: [linux]',
+      ].join('\n'),
     )
-    fs.writeFileSync(path.join(repoA, 'rules/INDEX.md'), '# Top\n\nIntro line\n\n- Read [foo.md](foo.md)\n')
-    fs.writeFileSync(path.join(repoA, 'hosts/linux-servers/rules/INDEX.md'), '# Linux\n- Read [bar.md](bar.md)\n')
+    fs.writeFileSync(path.join(repoA, 'rules/INDEX.md'), '# Top\n\nIntro line\n\n- [foo.md](foo.md) — Foo 规范\n')
+    fs.writeFileSync(path.join(repoA, 'hosts/linux-servers/rules/INDEX.md'), '# Linux\n- [bar.md](bar.md) — Bar 增量\n')
     fs.mkdirSync(path.join(repoA, 'lessons'), { recursive: true })
     fs.writeFileSync(path.join(repoA, 'lessons/INDEX.md'), '# Lessons\n\n*(暂无条目)*\n')
 
-    // 阶段 2: 收集与解析 (纯结构化 IndexSection[]，不含模板排版)
+    // 阶段 2: 收集与解析 (按仓库分层，链接为仓内相对路径，不含模板排版)
     const collected = collectRepoIndexSections({
       repoRoots: ['~/repo-a', '~/does-not-exist'],
+      configDisplayPath: '~/.config/patchouli-go/patchouli-go.yaml',
       device: makeDevice({ homeDir: fakeHome, hostname: 'dev-01', platform: 'linux', pathExists: p => fs.existsSync(p) }),
     })
+    expect(collected.configErrors).toEqual([])
     expect(collected.reposLoaded).toBe(1)
     expect(collected.indexCount).toBe(2)
-    expect(collected.sections).toHaveLength(1)
-    expect(collected.sections[0]!.repoName).toBe('repo-a')
-    expect(collected.sections[0]!.zone).toBe('rules')
-    expect(collected.sections[0]!.items).toEqual([
-      '- Read [foo.md](~/repo-a/rules/foo.md)',
-      '- Read [bar.md](~/repo-a/hosts/linux-servers/rules/bar.md)',
+    expect(collected.repos).toHaveLength(1)
+    expect(collected.repos[0]!.repoName).toBe('repo-a')
+    expect(collected.repos[0]!.repoDisplayPath).toBe('~/repo-a')
+    expect(collected.repos[0]!.scope).toBe('共享测试知识经验仓库 (Linux 与 Mac)')
+    expect(collected.repos[0]!.entry).toBe('GUIDE.md')
+    expect(collected.repos[0]!.zones).toHaveLength(1)
+    expect(collected.repos[0]!.zones[0]!.zone).toBe('rules')
+    expect(collected.repos[0]!.zones[0]!.items).toEqual([
+      '- [foo.md](rules/foo.md) — Foo 规范',
+      '- [bar.md](hosts/linux-servers/rules/bar.md) — Bar 增量',
     ])
 
-    // 阶段 3: 模板加载与聚合渲染 (纯函数，不访问知识经验仓库文件系统)
+    // 阶段 3: 三段模板加载与聚合渲染 (纯函数，不访问知识经验仓库文件系统)
     const renderedText = renderSessionStartContext(collected)
-    expect(renderedText).toContain('## repo-a (rules)')
-    expect(renderedText).toContain('[foo.md](~/repo-a/rules/foo.md)')
-    expect(renderedText).toContain('[bar.md](~/repo-a/hosts/linux-servers/rules/bar.md)')
+    expect(renderedText.startsWith('<patchouli-go-inject-index>')).toBe(true)
+    expect(renderedText.endsWith('</patchouli-go-inject-index>')).toBe(true)
+    expect(renderedText).toContain('## Repo: repo-a')
+    expect(renderedText).toContain('- Scope: 共享测试知识经验仓库 (Linux 与 Mac)')
+    expect(renderedText).toContain('- Path: `~/repo-a`，仓库内协作消费前先读: `repo-a/GUIDE.md`')
+    expect(renderedText).toContain('### rules')
+    expect(renderedText).toContain('[foo.md](rules/foo.md)')
+    expect(renderedText).toContain('[bar.md](hosts/linux-servers/rules/bar.md)')
     expect(renderedText).not.toContain('Intro line')
-    expect(renderedText).not.toContain('repo-a (lessons)')
+    expect(renderedText).not.toContain('### lessons')
 
     // 阶段 4: 客户端协议封装
     expect(detectHookFormatFromStdin('{"hook_event_name":"SessionStart"}')).toBe('claude')
@@ -486,10 +588,10 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
 
     const claudeJson = JSON.parse(formatSessionStartHookOutput('claude', renderedText))
     expect(claudeJson.hookSpecificOutput.hookEventName).toBe('SessionStart')
-    expect(claudeJson.hookSpecificOutput.additionalContext).toContain('repo-a')
+    expect(claudeJson.hookSpecificOutput.additionalContext).toContain('## Repo: repo-a')
 
     const agyJson = JSON.parse(formatSessionStartHookOutput('agy', renderedText))
-    expect(agyJson.injectSteps[0].systemMessage.systemMessage).toContain('repo-a')
+    expect(agyJson.injectSteps[0].systemMessage.systemMessage).toContain('## Repo: repo-a')
 
     const skillScriptsDir = path.resolve(import.meta.dir, '../skills/patchouli-go/scripts')
     const cfgPath = defaultUserConfigPath(fakeHome, {})
@@ -501,22 +603,36 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
     const parsedCli = JSON.parse(cliOut)
     expect(parsedCli.injectSteps[0].systemMessage.systemMessage).toContain('hosts/linux-servers/rules/bar.md')
 
-    // 支持自定义 Markdown 模板渲染 (仅替换渲染阶段模板，无需重新收集)
+    // 支持自定义三段式 Markdown 模板渲染 (仅替换渲染阶段模板，无需重新收集)
     const customTpl = path.join(fakeHome, 'custom-context.template.md')
     fs.writeFileSync(
       customTpl,
-      '<!-- comment -->\nHEADER {{hostname}}\n\n{{sections}}\n\n<!-- === SECTION === -->\n### {{repo}}::{{zone}}\n{{items}}\n',
+      [
+        '<!-- comment -->',
+        'HEADER {{hostname}} ({{config_path}})',
+        '',
+        '{{repos}}',
+        '',
+        '<!-- === REPO === -->',
+        'REPO {{repo}} :: {{scope}} :: {{repo_path}}/{{entry}}',
+        '{{zones}}',
+        '',
+        '<!-- === ZONE === -->',
+        'ZONE {{zone}}',
+        '{{items}}',
+      ].join('\n'),
     )
     const customText = renderSessionStartContext(collected, loadSessionStartTemplate(customTpl))
-    expect(customText).toContain('HEADER dev-01')
-    expect(customText).toContain('### repo-a::rules')
+    expect(customText).toContain('HEADER dev-01 (~/.config/patchouli-go/patchouli-go.yaml)')
+    expect(customText).toContain('REPO repo-a :: 共享测试知识经验仓库 (Linux 与 Mac) :: ~/repo-a/GUIDE.md')
+    expect(customText).toContain('ZONE rules')
   })
 
-  test('固定全局配置 (~/.config/patchouli-go/patchouli-go.yaml) 缺失、为空或目录不存在时严格报错，合规时正常注入', async () => {
+  test('固定全局配置与仓库 patchouli-go.yaml 缺失或无效时严格报错，合规时正常注入', async () => {
     const fakeHome = makeTempDir('patchouli-reg-home-')
     const repoDir = path.join(fakeHome, 'kb-one')
     fs.mkdirSync(path.join(repoDir, 'rules'), { recursive: true })
-    fs.writeFileSync(path.join(repoDir, 'rules/INDEX.md'), '# One\n- Rule -> [a.md](a.md)\n')
+    fs.writeFileSync(path.join(repoDir, 'rules/INDEX.md'), '# One\n- [a.md](a.md) — 规则 A\n')
 
     const cfgPath = defaultUserConfigPath(fakeHome, {})
     expect(cfgPath).toBe(path.join(fakeHome, '.config/patchouli-go/patchouli-go.yaml'))
@@ -556,7 +672,20 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
     expect(badPathRes.exitCode).toBe(1)
     expect(badPathRes.stderr.toString()).toContain('missing-repo')
 
-    // 3. 写入真实仓库后 -> exit 0 并正确注入 (命令不传 --repo)
+    // 2b. 仓库存在但缺少 patchouli-go.yaml -> 严格报错 exit 1
+    saveUserReposConfig([repoDir], cfgPath, fakeHome)
+    const missingRepoCfgRes = await $`bun ${path.join(skillScriptsDir, 'session-start-hook.ts')} --config ${cfgPath} --format claude`
+      .env(envWithFakeHome)
+      .nothrow()
+      .quiet()
+    expect(missingRepoCfgRes.exitCode).toBe(1)
+    expect(missingRepoCfgRes.stderr.toString()).toContain('patchouli-go.yaml')
+
+    // 3. 补齐仓库 patchouli-go.yaml 后 -> exit 0 并正确注入 (命令不传 --repo)
+    fs.writeFileSync(
+      path.join(repoDir, 'patchouli-go.yaml'),
+      '# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nscope: 单仓测试知识经验库\n',
+    )
     saveUserReposConfig([repoDir, repoDir], cfgPath, fakeHome)
     expect(loadUserReposConfig(cfgPath)).toEqual(['~/kb-one'])
     await $`bun ${path.join(skillScriptsDir, 'register.ts')} add ${repoDir} --config ${cfgPath}`.env(envWithFakeHome).quiet()
@@ -565,8 +694,11 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
       .quiet()
       .text()
     const parsed = JSON.parse(hookOut)
-    expect(parsed.hookSpecificOutput.additionalContext).toContain('## kb-one (rules)')
-    expect(parsed.hookSpecificOutput.additionalContext).toContain('[a.md](~/kb-one/rules/a.md)')
+    expect(parsed.hookSpecificOutput.additionalContext).toContain('<patchouli-go-inject-index>')
+    expect(parsed.hookSpecificOutput.additionalContext).toContain('## Repo: kb-one')
+    expect(parsed.hookSpecificOutput.additionalContext).toContain('- Scope: 单仓测试知识经验库')
+    expect(parsed.hookSpecificOutput.additionalContext).toContain('`kb-one/AGENTS.md`')
+    expect(parsed.hookSpecificOutput.additionalContext).toContain('[a.md](rules/a.md)')
 
     // 4. 移除后 repos 为空 -> 报错 exit 1
     await $`bun ${path.join(skillScriptsDir, 'register.ts')} remove ${repoDir} --config ${cfgPath}`.env(envWithFakeHome).quiet()

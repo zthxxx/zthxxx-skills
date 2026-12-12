@@ -141,7 +141,7 @@ export function resolveRelativeLinkTarget(fromFile: string, rawTarget: string): 
   return { targetPath: joined, anchor }
 }
 
-/** 将索引正文里的相对链接改写为带 ~/ 或绝对路径的可直接读取路径，减少模型路径拼接成本 */
+/** 将索引正文里的相对链接改写为带 ~/ 或绝对路径的可直接读取路径 */
 export function rewriteIndexRelativeLinks(markdown: string, indexAbsPath: string, homeDir: string): string {
   const indexDir = path.dirname(indexAbsPath)
   return markdown.replace(MD_INLINE_LINK_RE, (full, label: string, target: string) => {
@@ -154,13 +154,60 @@ export function rewriteIndexRelativeLinks(markdown: string, indexAbsPath: string
     ) {
       return full
     }
-    const [filePart, anchorPart] = target.split('#')
+    const hashIdx = target.indexOf('#')
+    const filePart = hashIdx === -1 ? target : target.slice(0, hashIdx)
+    const anchorPart = hashIdx === -1 ? '' : target.slice(hashIdx + 1)
     if (!filePart) {
       return full
     }
+    const hasTrailingSlash = filePart.endsWith('/')
     const resolvedAbs = path.resolve(indexDir, filePart)
-    const displayTarget = toDisplayPath(resolvedAbs, homeDir)
+    const displayBase = toDisplayPath(resolvedAbs, homeDir)
+    const displayTarget = hasTrailingSlash && !displayBase.endsWith('/') ? `${displayBase}/` : displayBase
     return `[${label}](${anchorPart ? `${displayTarget}#${anchorPart}` : displayTarget})`
+  })
+}
+
+/** 将索引正文里的相对链接改写为相对于所在仓库根目录的 POSIX 路径 (越出仓库根时回退为 ~/ 路径) */
+export function rewriteIndexLinksToRepoRelative(
+  markdown: string,
+  indexAbsPath: string,
+  repoRoot: string,
+  homeDir: string,
+): string {
+  const indexDir = path.dirname(indexAbsPath)
+  const resolvedRoot = path.resolve(repoRoot)
+  return markdown.replace(MD_INLINE_LINK_RE, (full, label: string, target: string) => {
+    if (
+      EXTERNAL_OR_NON_REL_RE.test(target)
+      || target.startsWith('/')
+      || target.startsWith('~')
+      || target.startsWith('#')
+      || hasPlaceholder(target)
+    ) {
+      return full
+    }
+    const hashIdx = target.indexOf('#')
+    const filePart = hashIdx === -1 ? target : target.slice(0, hashIdx)
+    const anchorPart = hashIdx === -1 ? '' : target.slice(hashIdx + 1)
+    if (!filePart) {
+      return full
+    }
+    const hasTrailingSlash = filePart.endsWith('/')
+    const resolvedAbs = path.resolve(indexDir, filePart)
+    const relFromRepo = toPosixPath(path.relative(resolvedRoot, resolvedAbs))
+    let rewrittenBase: string
+    if (relFromRepo.length > 0 && !relFromRepo.startsWith('..') && !path.isAbsolute(relFromRepo)) {
+      rewrittenBase = hasTrailingSlash && !relFromRepo.endsWith('/') ? `${relFromRepo}/` : relFromRepo
+    }
+    else if (relFromRepo.length === 0) {
+      rewrittenBase = './'
+    }
+    else {
+      const display = toDisplayPath(resolvedAbs, homeDir)
+      rewrittenBase = hasTrailingSlash && !display.endsWith('/') ? `${display}/` : display
+    }
+    return `[${label}](${anchorPart ? `${rewrittenBase}#${anchorPart}` : rewrittenBase})`
   })
 }
 

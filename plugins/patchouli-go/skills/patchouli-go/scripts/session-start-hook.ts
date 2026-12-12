@@ -16,7 +16,7 @@ import { defaultUserConfigPath, loadUserReposConfigStrict } from './lib/config/g
 import { detectHookFormatFromStdin, formatSessionStartHookOutput } from './lib/hook-protocol'
 import { collectRepoIndexSections } from './lib/indexes/collect'
 import { loadSessionStartTemplate, renderSessionStartContext } from './lib/indexes/render'
-import { defaultDeviceContext } from './lib/paths'
+import { defaultDeviceContext, toDisplayPath } from './lib/paths'
 
 interface HookCliArgs {
   configPath?: string
@@ -138,9 +138,18 @@ if (import.meta.main) {
 
   const collected = collectRepoIndexSections({
     repoRoots: loaded.repos,
+    configDisplayPath: toDisplayPath(cfgPath, device.homeDir),
     device,
     zones: parsed.zone ? [parsed.zone] : undefined,
   })
+
+  if (collected.configErrors.length > 0) {
+    const details = collected.configErrors
+      .map(err => `  - ${toDisplayPath(err.repoRoot, device.homeDir)}: ${err.message}`)
+      .join('\n')
+    console.error(`[patchouli-go] 以下知识经验仓库缺少有效的 patchouli-go.yaml 配置：\n${details}`)
+    process.exit(1)
+  }
 
   if (collected.indexCount === 0) {
     console.error(`[patchouli-go] 全局配置 (${cfgPath}) 中的仓库未找到任何 rules/INDEX.md 或 lessons/INDEX.md，请检查仓库结构。`)

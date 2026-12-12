@@ -8,10 +8,10 @@
 
 1. **创建知识协作目录**：按需建立 `rules/`、`lessons/`、`board/`，跨多台设备时建立 `hosts/`，
    并在每个 `rules/` 与 `lessons/` 目录下创建 `INDEX.md`
-2. **按需生成 `patchouli-go.yaml`**：若本仓库启用了 `hosts/<tag>/` 并需要声明设备分组 `host_tags`，
+2. **生成 `patchouli-go.yaml`**：每座受 `patchouli-go` 管理的仓库均须在根目录创建 `patchouli-go.yaml`
+   (必填 `scope` 说明本仓库定位与边界；可选 `entry` 默认 `AGENTS.md`；启用 `hosts/<tag>/` 时按需填写 `host_tags`)。
    运行初始化脚本从模板 [patchouli-go.template.yaml](patchouli-go.template.yaml) 生成配置文件
-   (自动写入顶部 `$schema` 指向 [patchouli-go.schema.json](patchouli-go.schema.json))，并按实际分组填写；
-   若本仓库不需要按设备类别分组，可省略该文件：
+   (自动写入顶部 `$schema` 指向 [patchouli-go.schema.json](patchouli-go.schema.json))，并按实际内容填写：
 
 ```bash
 bun <skill-dir>/scripts/init-config.ts

@@ -2,9 +2,8 @@
 /**
  * patchouli-go 配置文件初始化脚本
  *
- * 需求：当知识经验仓库需要声明 host_tags 时，
- *   从 references/patchouli-go.template.yaml 在仓库根目录生成 patchouli-go.yaml，
- *   自动写入顶部 $schema 路径，随后按实际设备分组调整内容
+ * 需求：从 references/patchouli-go.template.yaml 在知识经验仓库根目录生成 patchouli-go.yaml，
+ *   自动写入顶部 $schema 路径，随后填写必填字段 scope 及可选 entry / host_tags
  *
  * 用法：
  *   bun <skill-dir>/scripts/init-config.ts [--repo <dir>] [--force]

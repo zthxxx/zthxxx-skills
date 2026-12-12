@@ -10,6 +10,13 @@ export interface HostTagRule {
 }
 
 export interface PatchouliConfig {
+  /** 必填：仓库定位、消费范围与边界说明 (渲染至 SessionStart 的 Scope 行) */
+  scope: string
+  /** 可选：仓库内协作消费前应先阅读的入口相对路径，默认 AGENTS.md */
+  entry: string
+  /** 内部标记：entry 是否由 patchouli-go.yaml 显式声明 */
+  hasExplicitEntry?: boolean
+  /** 可选：设备分组 tag 匹配规则，仅在启用 hosts/<tag>/ 时需要 */
   host_tags: Record<string, HostTagRule>
 }
 
@@ -115,26 +122,42 @@ export interface UserReposLoadResult {
   error?: string
 }
 
-/** 单个仓库在某一分区 (rules / lessons) 收集并解析后的结构化索引分段 */
-export interface IndexSection {
-  repoName: string
-  repoRoot: string
+/** 单座仓库下某一分区 (rules / lessons) 收集并解析后的结构化条目列表 */
+export interface ZoneIndexSection {
   zone: IndexZone
   sourceIndexCount: number
   items: string[]
 }
 
+/** 单座知识经验仓库收集后的分层数据结构 (包含元信息与非空分区) */
+export interface CollectedRepoIndexes {
+  repoName: string
+  repoRoot: string
+  repoDisplayPath: string
+  scope: string
+  entry: string
+  zones: ZoneIndexSection[]
+}
+
+export interface RepoConfigLoadIssue {
+  repoRoot: string
+  message: string
+}
+
 /** 多仓库索引收集与解析阶段的聚合数据结构 (与展示模板完全解耦) */
-export interface CollectedIndexSections {
+export interface CollectedIndexes {
   hostname: string
+  configDisplayPath: string
   reposLoaded: number
   indexCount: number
-  sections: IndexSection[]
+  repos: CollectedRepoIndexes[]
+  configErrors: RepoConfigLoadIssue[]
 }
 
 export interface SessionStartTemplate {
   outer: string
-  section: string
+  repo: string
+  zone: string
 }
 
 export type HookOutputFormat = 'claude' | 'codex' | 'agy' | 'plain'

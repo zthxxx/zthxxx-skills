@@ -1,14 +1,15 @@
 # yaml-language-server: $schema=./.agents/skills/patchouli-go/references/patchouli-go.schema.json
-# patchouli-go: 跨项目、跨设备知识经验仓库协作规范 (仓库级设备分组配置)
+# patchouli-go: 跨项目、跨设备知识经验仓库协作规范 (仓库级元信息与设备分组配置)
 # GitHub: https://github.com/zthxxx/zthxxx-skills/tree/main/plugins/patchouli-go
 #
-# 本配置文件仅在启用 hosts/<tag>/ 并需要声明设备分组 (host_tags) 时创建；
-# 若仓库不需要按设备类别分组，可直接省略整个 patchouli-go.yaml 文件 (存在但留空时 lint 会报错)
+# scope 为必填字段，用于在 SessionStart 注入与协作入口清晰说明本仓库的定位、消费范围与边界；
+# entry 为可选字段 (默认 AGENTS.md)；host_tags 仅在启用 hosts/<tag>/ 分组时按需取消注释填写
 %YAML 1.2
 ---
-host_tags:
-  # 示例：将所有 Linux 服务器归入 hosts/linux-servers/
-  example-group:
-    description: 同类设备共用配置示例 (请按实际设备分组修改)
-    os:
-      - linux
+scope: 本知识经验仓库的消费范围、适用设备与共享边界说明 (请替换为实际定位)
+# entry: AGENTS.md
+# host_tags:
+#   example-group:
+#     description: 同类设备共用配置示例 (请按实际设备分组修改)
+#     os:
+#       - linux

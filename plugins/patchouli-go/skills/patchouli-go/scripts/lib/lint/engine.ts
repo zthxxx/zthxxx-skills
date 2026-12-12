@@ -1,5 +1,6 @@
 /**
- * 知识经验仓库 Lint 校验引擎：配置有效性、相对链接与锚点、INDEX.md 可达性、无绝对路径与 ~/ 作用域存在性
+ * 知识经验仓库 Lint 校验引擎：配置有效性 (必填 scope / 可选 entry 与 host_tags)、
+ * 相对链接与锚点、两层目录感知的 INDEX.md 可达性、无绝对路径与 ~/ 作用域存在性
  */
 
 import type {
@@ -30,31 +31,71 @@ const TRAILING_SLASHES_RE = /\/+$/
 const TOP_KNOWLEDGE_RE = /^(rules|lessons)\/(.+)$/
 const HOST_KNOWLEDGE_RE = /^(hosts\/[^/]+\/(?:rules|lessons))\/(.+)$/
 const HOST_SCOPE_RE = /^hosts\/([^/]+)\//
-const INDEX_FILE_RE = /^(?:hosts\/[^/]+\/)?(?:rules|lessons)\/INDEX\.md$/
+const ANY_INDEX_FILE_RE = /^(?:hosts\/[^/]+\/)?(?:rules|lessons)\/(?:.+\/)?INDEX\.md$/
 // 匹配真实用户名路径 (/Users/demo/、/home/demo/、/root/)，跳过含 <...> 的占位示例
 const ABS_USER_PATH_RE = /(?:^|[\s`("'@=:,])(\/(?:Users|home)\/[\w.-]+\/|\/root\/)/
 
-/** 判断一个知识文件归属哪一份 INDEX.md (遵循固定目录约定 rules/ 与 lessons/，含 hosts/<scope>/ 下) */
-export function resolveOwningIndex(relPath: string): string | null {
+function resolveZoneRoot(relPath: string): { zoneRoot: string, rest: string } | null {
+  const posix = toPosixPath(relPath)
+  const topMatch = posix.match(TOP_KNOWLEDGE_RE)
+  if (topMatch) {
+    return { zoneRoot: topMatch[1]!, rest: topMatch[2]! }
+  }
+  const hostMatch = posix.match(HOST_KNOWLEDGE_RE)
+  if (hostMatch) {
+    return { zoneRoot: hostMatch[1]!, rest: hostMatch[2]! }
+  }
+  return null
+}
+
+/**
+ * 判断一个知识文件归属哪一份 INDEX.md (支持主题子目录内的嵌套 INDEX.md 两层渐进式披露)：
+ * - 分区根 INDEX.md (如 lessons/INDEX.md) 返回 null
+ * - 子目录 INDEX.md (如 lessons/topic-a/INDEX.md) 归属上级 INDEX.md (lessons/INDEX.md)
+ * - 普通文档优先归属其所在目录 (或最近祖先目录) 的子 INDEX.md，不存在时归属分区根 INDEX.md
+ */
+export function resolveOwningIndex(relPath: string, files?: ReadonlyMap<string, string>): string | null {
   const posix = toPosixPath(relPath)
   if (!posix.endsWith('.md')) {
     return null
   }
-  const topMatch = posix.match(TOP_KNOWLEDGE_RE)
-  if (topMatch) {
-    if (topMatch[2] === 'INDEX.md') {
-      return null
-    }
-    return `${topMatch[1]}/INDEX.md`
+  const zoneInfo = resolveZoneRoot(posix)
+  if (!zoneInfo) {
+    return null
   }
-  const hostMatch = posix.match(HOST_KNOWLEDGE_RE)
-  if (hostMatch) {
-    if (hostMatch[2] === 'INDEX.md') {
-      return null
-    }
-    return `${hostMatch[1]}/INDEX.md`
+  const { zoneRoot, rest } = zoneInfo
+  if (rest === 'INDEX.md') {
+    return null
   }
-  return null
+
+  const isSubIndex = path.posix.basename(posix) === 'INDEX.md'
+  if (files) {
+    let dir = isSubIndex ? path.posix.dirname(path.posix.dirname(posix)) : path.posix.dirname(posix)
+    while (dir.length > zoneRoot.length && dir.startsWith(`${zoneRoot}/`)) {
+      const candidate = `${dir}/INDEX.md`
+      if (candidate !== posix && files.has(candidate)) {
+        return candidate
+      }
+      dir = path.posix.dirname(dir)
+    }
+  }
+
+  return `${zoneRoot}/INDEX.md`
+}
+
+/** 判断目标文档是否被其所属 INDEX.md 覆盖 (支持直连文件或链接其所在主题目录) */
+function isCoveredByIndex(relPath: string, indexDir: string, linkedTargets: ReadonlySet<string>): boolean {
+  if (linkedTargets.has(relPath)) {
+    return true
+  }
+  let dir = path.posix.dirname(relPath)
+  while (dir.length > indexDir.length && dir.startsWith(`${indexDir}/`)) {
+    if (linkedTargets.has(dir)) {
+      return true
+    }
+    dir = path.posix.dirname(dir)
+  }
+  return false
 }
 
 /** 判定当前设备是否应对该文件中的 ~/ 路径做本机存在性校验 */
@@ -107,6 +148,21 @@ export function runLint(options: {
         fix: err.fix,
       })
     }
+  }
+
+  if (
+    config.hasExplicitEntry
+    && config.entry.length > 0
+    && !snapshot.files.has(config.entry)
+    && !directoryExistsInSnapshot(snapshot, config.entry)
+  ) {
+    issues.push({
+      file: CONFIG_FILENAME,
+      line: 1,
+      rule: 'invalid-config',
+      message: `${CONFIG_FILENAME} 指定的入口文件 "${config.entry}" 在仓库中不存在`,
+      fix: `创建 "${config.entry}" 或修正 ${CONFIG_FILENAME} 中的 entry 配置`,
+    })
   }
 
   const parsedMap = new Map<string, MarkdownParseResult>()
@@ -237,11 +293,11 @@ export function runLint(options: {
 
   const indexesToVerify = new Set<string>()
   for (const relPath of checkedTargets) {
-    const owner = resolveOwningIndex(relPath)
+    const owner = resolveOwningIndex(relPath, snapshot.files)
     if (owner) {
       indexesToVerify.add(owner)
     }
-    if (INDEX_FILE_RE.test(relPath)) {
+    if (ANY_INDEX_FILE_RE.test(relPath)) {
       indexesToVerify.add(relPath)
     }
   }
@@ -256,7 +312,7 @@ export function runLint(options: {
           continue
         }
         const { targetPath } = resolveRelativeLinkTarget(indexFile, link.target)
-        linkedTargets.add(targetPath)
+        linkedTargets.add(targetPath.replace(TRAILING_SLASHES_RE, ''))
       }
     }
 
@@ -264,21 +320,25 @@ export function runLint(options: {
       if (isIgnoredPath(relPath)) {
         continue
       }
-      const owner = resolveOwningIndex(relPath)
+      const owner = resolveOwningIndex(relPath, snapshot.files)
       if (owner !== indexFile) {
         continue
       }
       if (!snapshot.targets.has(relPath) && !snapshot.targets.has(indexFile)) {
         continue
       }
-      if (!linkedTargets.has(relPath)) {
+      if (!isCoveredByIndex(relPath, indexDir, linkedTargets)) {
         const expectedRel = path.posix.relative(indexDir, relPath)
+        const dirRel = path.posix.dirname(expectedRel)
+        const fixTarget = dirRel !== '.' && !expectedRel.endsWith('/INDEX.md')
+          ? `[${dirRel}/](${dirRel}/) 或 [${path.posix.basename(relPath)}](${expectedRel})`
+          : `[${path.posix.basename(relPath)}](${expectedRel})`
         issues.push({
           file: relPath,
           line: 1,
           rule: 'missing-index-entry',
-          message: `未被所属索引 "${indexFile}" 链接，Agent 无法经渐进式披露发现该文件`,
-          fix: `在 "${indexFile}" 中添加读取条件并链接到 [${path.posix.basename(relPath)}](${expectedRel})`,
+          message: `未被所属索引 "${indexFile}" 链接 (未直连文件也未链接所属主题目录)，Agent 无法经渐进式披露发现该文件`,
+          fix: `在 "${indexFile}" 中添加主题目录或文件条目并链接到 ${fixTarget}`,
         })
       }
     }

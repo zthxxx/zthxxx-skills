@@ -1,13 +1,15 @@
 /**
- * 阶段 3 (模板加载与聚合渲染)：加载 Markdown 注入模板，将已收集的 IndexSection[] 聚合渲染为最终文本
+ * 阶段 3 (分层模板加载与聚合渲染)：加载三段式 Markdown 注入模板 (outer / repo / zone)，
+ * 将已收集的 CollectedIndexes 聚合渲染为带 <patchouli-go-inject-index> 包裹的最终文本
  * 纯聚合渲染职责，不触碰任何知识经验仓库文件系统
  */
 
-import type { CollectedIndexSections, IndexSection, SessionStartTemplate } from '../types'
+import type { CollectedIndexes, CollectedRepoIndexes, SessionStartTemplate, ZoneIndexSection } from '../types'
 import fs from 'node:fs'
 import path from 'node:path'
 
-const TEMPLATE_SECTION_MARKER = '<!-- === SECTION === -->'
+const TEMPLATE_REPO_MARKER = '<!-- === REPO === -->'
+const TEMPLATE_ZONE_MARKER = '<!-- === ZONE === -->'
 
 export function defaultSessionStartTemplatePath(): string {
   return path.resolve(import.meta.dir, '..', '..', '..', 'references', 'session-start-context.template.md')
@@ -36,34 +38,53 @@ function applyTemplateVars(template: string, vars: Record<string, string>): stri
 export function loadSessionStartTemplate(templatePath = defaultSessionStartTemplatePath()): SessionStartTemplate {
   const raw = fs.readFileSync(templatePath, 'utf8')
   const body = stripLeadingHtmlComments(raw)
-  const markerIdx = body.indexOf(TEMPLATE_SECTION_MARKER)
-  if (markerIdx === -1) {
-    throw new Error(`SessionStart 注入模板缺少分段标记 "${TEMPLATE_SECTION_MARKER}": ${templatePath}`)
+  const repoIdx = body.indexOf(TEMPLATE_REPO_MARKER)
+  const zoneIdx = body.indexOf(TEMPLATE_ZONE_MARKER)
+  if (repoIdx === -1 || zoneIdx === -1 || repoIdx > zoneIdx) {
+    throw new Error(
+      `SessionStart 注入模板必须依次包含 "${TEMPLATE_REPO_MARKER}" 与 "${TEMPLATE_ZONE_MARKER}" 分段标记: ${templatePath}`,
+    )
   }
   return {
-    outer: body.slice(0, markerIdx).trim(),
-    section: body.slice(markerIdx + TEMPLATE_SECTION_MARKER.length).trim(),
+    outer: body.slice(0, repoIdx).trim(),
+    repo: body.slice(repoIdx + TEMPLATE_REPO_MARKER.length, zoneIdx).trim(),
+    zone: body.slice(zoneIdx + TEMPLATE_ZONE_MARKER.length).trim(),
   }
 }
 
-export function renderIndexSection(section: IndexSection, sectionTemplate: string): string {
-  return applyTemplateVars(sectionTemplate, {
-    repo: section.repoName,
-    zone: section.zone,
-    items: section.items.join('\n'),
+export function renderZoneSection(repoName: string, zone: ZoneIndexSection, zoneTemplate: string): string {
+  return applyTemplateVars(zoneTemplate, {
+    repo: repoName,
+    zone: zone.zone,
+    items: zone.items.join('\n'),
+  })
+}
+
+export function renderRepoSection(
+  repo: CollectedRepoIndexes,
+  template: Pick<SessionStartTemplate, 'repo' | 'zone'>,
+): string {
+  const renderedZones = repo.zones.map(z => renderZoneSection(repo.repoName, z, template.zone))
+  return applyTemplateVars(template.repo, {
+    repo: repo.repoName,
+    scope: repo.scope,
+    repo_path: repo.repoDisplayPath,
+    entry: repo.entry,
+    zones: renderedZones.join('\n\n'),
   })
 }
 
 export function renderSessionStartContext(
-  collected: CollectedIndexSections,
+  collected: CollectedIndexes,
   template: SessionStartTemplate = loadSessionStartTemplate(),
 ): string {
-  if (collected.sections.length === 0) {
+  if (collected.repos.length === 0) {
     return ''
   }
-  const renderedSections = collected.sections.map(sec => renderIndexSection(sec, template.section))
+  const renderedRepos = collected.repos.map(repo => renderRepoSection(repo, template))
   return applyTemplateVars(template.outer, {
     hostname: collected.hostname,
-    sections: renderedSections.join('\n\n'),
+    config_path: collected.configDisplayPath,
+    repos: renderedRepos.join('\n\n'),
   })
 }

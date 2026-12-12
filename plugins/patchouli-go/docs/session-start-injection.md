@@ -1,9 +1,9 @@
 # SessionStart 索引注入方案设计
 
 `patchouli-go` 在 Coding Agent 启动或上下文压缩后，通过插件内置的 `SessionStart` Hook，
-将当前设备适用的知识经验索引自动注入对话上下文
+将当前设备适用的知识经验仓库概览与主题目录地图自动注入对话上下文
 
-本文档定义该机制的输入校验、索引发现、Markdown 解析收集、模板拼装与协议封装规则，
+本文档定义该机制的输入校验、仓库元信息、索引发现、Markdown 解析收集、分层模板拼装与协议封装规则，
 作为 `skills/patchouli-go/scripts/lib/` 实现与后续演进的单一设计口径
 
 本文档归属插件源码仓，供维护者评审与约束实现，不随 `skills/patchouli-go/` 同步到各知识经验仓库，
@@ -12,19 +12,24 @@
 
 ## 背景与目标
 
-知识经验仓库采用分层索引与渐进式披露机制：日常会话只需要先拿到本机适用的触发条件与目标文件路径，
-命中具体场景时再按需读取正文
+知识经验仓库的核心目的是跨项目、跨设备共享协作记忆：不同代码仓库里的 Agent 需要共享同一套长期约定、
+分主题维护的实践经验，以及按需接入的异步协作白板
 
-仅靠 Agent 主动寻找索引路径容易漏读或额外消耗首轮工具调用；
-若在 `SessionStart` 把所有 `INDEX.md` 原文直接拼接，又会混入大量重复标题、引导说明和空占位行，
-且不同知识经验仓库里的相对链接脱离所在目录后无法直接读取
+如果 `SessionStart` 只吐出一堆无背景的 Markdown 文件列表，冷启动 Agent 既不知道 `patchouli-go` 是什么，
+也不知道每座仓库的定位、入口规范与目录边界；如果把各仓库的绝对路径重复印在每条链接里，
+或者把每篇叶子文章的细碎触发条件摊平到总索引，既浪费上下文 token，又会让索引频繁漂移
 
-因此 `SessionStart` 注入流程需要同时满足四个目标：
+因此 `SessionStart` 注入流程遵循四个设计原则：
 
-1. **零仓库硬编码**：Hook 脚本不接收硬编码仓库参数，统一读取本机固定全局配置，配置无效时显式失败
-2. **设备精确路由**：按当前设备的 `hostname -s`、`process.platform` 与仓库 `host_tags` 决定读取范围
-3. **正文紧凑直达**：只提取有效的索引指针条目，并将相对路径重写为 `~/` 开头的可直达路径
-4. **关注点分离**：发现、解析收集、模板拼装与客户端协议封装逐层解耦，任一层可独立测试或替换
+1. **冷启动自解释 (Context over Control)**：注入块以 `<patchouli-go-inject-index>` 显式包裹隔离，
+   开头先用精简语言交代来源 (`patchouli-go` Skill plugin)、解决的问题与四类目录概念，
+   把索引当作稳定的主题目录地图交给 Agent 自主判断，而不是下达僵硬的条件触发指令
+2. **先仓库、后分区的层级结构**：先展示每座仓库的 `Scope`、`Path` 与协作入口 (`<repo>/<entry>`)，
+   再在其下列出 `### rules` 与 `### lessons`，每条链接统一改写为仓内相对路径以消除重复前缀
+3. **两层渐进式披露**：`lessons/INDEX.md` 默认指向主题目录 (如 `lessons/browser-runtime/`)，
+   目录内自由拆分具体讨论文件，避免增删单篇笔记导致顶层索引与启动注入频繁变动
+4. **关注点分离与严格失败**：配置校验、索引发现、解析收集、模板渲染与客户端协议封装逐层解耦；
+   全局配置或仓库必填元信息异常时显式报错 (`exit 1`)，不静默跳过
 
 
 ## 总体流水线与模块边界
@@ -35,7 +40,7 @@
 flowchart LR
   A["全局配置校验 (global-config.ts)"] --> B["索引发现 (resolve.ts)"]
   B --> C["解析与收集 (collect.ts + markdown.ts)"]
-  C --> D["模板聚合渲染 (render.ts)"]
+  C --> D["分层模板渲染 (render.ts)"]
   D --> E["Hook 协议封装 (hook-protocol.ts)"]
 ```
 
@@ -43,22 +48,23 @@ flowchart LR
 
 | 环节 | 负责模块 | 输入 | 输出 | 文件系统边界 |
 | :--- | :--- | :--- | :--- | :--- |
-| 配置加载 | `config/global-config.ts` | 配置路径、`homeDir` | `UserReposLoadResult` | 读全局配置；查仓库目录是否存在 |
+| 配置加载 | `config/global-config.ts` | 全局配置路径、`homeDir` | `UserReposLoadResult` | 读全局配置；查仓库目录是否存在 |
 | 索引发现 | `indexes/resolve.ts` | 单仓 `repoRoot`、设备与分区 | `ResolveIndexesResult` | 读仓库 YAML；查 `INDEX.md` 是否存在 |
-| 解析收集 | `indexes/collect.ts` + `markdown.ts` | `repoRoots`、设备与分区 | `CollectedIndexSections` | 调索引发现并读命中 `INDEX.md`；不碰模板 |
-| 聚合渲染 | `indexes/render.ts` | 收集结果与模板对象 | 纯文本 Markdown | 仅读模板文件；不碰知识经验仓库 |
+| 解析收集 | `indexes/collect.ts` + `markdown.ts` | `repoRoots`、配置展示路径、设备 | `CollectedIndexes` | 校验仓库 YAML、调发现并读 `INDEX.md`；不碰模板 |
+| 分层渲染 | `indexes/render.ts` | 收集结果与三段式模板对象 | 纯文本 Markdown | 仅读模板文件；不碰知识经验仓库 |
 | 协议封装 | `hook-protocol.ts` | `stdin` 文本、格式与正文 | `plain` 或 Hook JSON | 无文件系统访问 |
 
-解析收集层允许通过 `readFile` 回调注入内存文件内容，聚合渲染层只接收纯数据对象与模板对象，
+解析收集层支持通过 `readFile` 回调注入内存文件内容，分层渲染层只接收纯数据对象与模板对象，
 因此「文件怎么解析」与「文本怎么排版」可以完全分离验证
 
 
-## 全局配置与严格校验口径
+## 配置契约与严格校验口径
 
-`SessionStart` 的仓库列表全部来自本机固定全局配置，不接受命令行写死仓库路径
+`SessionStart` 依赖两层 YAML 1.2 配置：本机固定全局配置登记仓库列表，各仓库根目录 `patchouli-go.yaml`
+声明自身定位与入口信息
 
 
-### 配置文件定位
+### 全局配置文件定位
 
 本机知识经验仓库列表固定保存在 `$XDG_CONFIG_HOME/patchouli-go/patchouli-go.yaml`；
 未设置 `XDG_CONFIG_HOME` 时回退到 `~/.config/patchouli-go/patchouli-go.yaml`
@@ -66,21 +72,32 @@ flowchart LR
 命令行支持通过 `--config <path>` 覆盖配置路径，供本地预览与隔离测试使用
 
 
+### 仓库级元信息 (`patchouli-go.yaml`)
+
+每座受 `patchouli-go` 管理的知识经验仓库根目录必须提供 `patchouli-go.yaml` (兼容 `.yml`，共存时优先 `.yaml`)，
+包含 `# yaml-language-server: $schema=...` 注释与 `%YAML 1.2` 声明，字段定义如下：
+
+- `scope` (必填，非空字符串): 一句话说明本仓库的定位、消费范围与边界，直接渲染到注入结果的 `Scope:` 行
+- `entry` (可选，相对路径字符串，默认 `AGENTS.md`): 仓库内协作消费前应先阅读的入口文件，
+  渲染为 `<repo>/<entry>`；禁止以 `/`、`~` 开头或包含 `..`
+- `host_tags` (可选，非空映射对象): 仅在启用 `hosts/<tag>/` 设备分组时声明；若声明则不得为空对象
+
+
 ### 严格失败条件 (Fail-Loud)
 
-安装插件本身意味着本机期望启用知识经验注入；若全局配置异常，静默跳过会掩盖漏配或失效路径
-因此 `session-start-hook.ts` 遇到任一失败条件都会向 stderr 输出可操作报错，并以 `exit 1` 中止
+安装插件意味着本机期望启用知识经验注入；配置异常时静默跳过会掩盖漏配或失效路径
+`session-start-hook.ts` 遇到任一失败条件都会向 stderr 输出可操作报错，并以 `exit 1` 中止
 
-其中第 1 到 6 项由 `loadUserReposConfigStrict` 按以下固定顺序校验并返回错误对象，
-第 7 项由 `session-start-hook.ts` 在收集完成后校验：
+其中第 1 到 6 项由 `loadUserReposConfigStrict` 按以下顺序校验，第 7 到 8 项由收集与入口层校验：
 
 1. 全局配置文件不存在
-2. YAML 语法解析失败
-3. 缺少 `# yaml-language-server: $schema=...` 注释或 `%YAML 1.2` 声明
-4. 解析结果为空，或顶层不是 YAML 映射对象
-5. 缺少 `repos` 数组字段，或过滤掉非字符串与空白项后 `repos` 为空
+2. 全局配置 YAML 语法解析失败
+3. 全局配置缺少 `# yaml-language-server: $schema=...` 注释或 `%YAML 1.2` 声明
+4. 全局配置解析结果为空，或顶层不是 YAML 映射对象
+5. 全局配置缺少 `repos` 数组字段，或过滤掉非字符串与空白项后 `repos` 为空
 6. `repos` 中存在任意一条展开 `~/` 后在本地找不到的目录路径
-7. 全部已注册仓库完成发现与收集后，有效索引计数 `indexCount === 0`
+7. 任一已注册仓库缺少 `patchouli-go.yaml`、缺少必填字段 `scope`，或 YAML / `entry` / `host_tags` 校验失败
+8. 全部已注册仓库完成发现与收集后，有效索引计数 `indexCount === 0`
 
 
 ### 设备上下文解析
@@ -103,16 +120,14 @@ CLI 允许通过 `--hostname`、`--platform` 覆盖设备信息，另支持 `--z
 
 ### 设备标签匹配 (`host_tags`)
 
-每座仓库根目录下的 `patchouli-go.yaml` (同时兼容 `.yml`，两者共存时优先 `.yaml`) 是可选文件：
-若文件不存在或解析失败，发现阶段不阻断 Hook，按 `host_tags: {}` 降级，仅检查顶层与本机 `hostname` 目录
-
-存在有效 `host_tags` 时，针对每个 `<tag>` 规则，已声明且非空的条件之间采用逻辑与 (`AND`) 判定：
+当仓库 `patchouli-go.yaml` 中配置了 `host_tags` 时，针对每个 `<tag>` 规则，
+已声明且非空的条件之间采用逻辑与 (`AND`) 判定：
 
 - `hostnames`: 包含当前 `device.hostname`
 - `hostname_patterns`: 任一正则匹配当前 `device.hostname` (非法正则视为不匹配)
 - `os`: 包含当前 `device.platform` (仅接收 `darwin`、`linux`、`win32`，其余值在解析时过滤)
 
-若某个 `<tag>` 未声明任何有效条件，该 `<tag>` 不匹配任何设备；
+未声明 `host_tags` 时按空映射处理；某个 `<tag>` 未声明任何有效条件则不匹配任何设备；
 所有命中的 `<tag>` 按字典序 (`Array.prototype.sort()`) 排定，确保跨运行顺序确定
 
 
@@ -125,32 +140,36 @@ CLI 允许通过 `--hostname`、`--platform` 覆盖设备信息，另支持 `--z
 2. `hosts/<tag>/<zone>/INDEX.md` (`scope: 'tag'`，按命中的 `activeTags` 字典序逐一加入)
 3. `hosts/<hostname>/<zone>/INDEX.md` (`scope: 'host'`)
 
-这一顺序保证通用规范在前、设备分组与单机增量在后，符合阅读时的覆盖直觉
+这一顺序保证通用规范在前、设备分组与单机增量在后
 
 
 ## 文件解析与条目收集规则
 
-`collectRepoIndexSections` 按全局配置 `repos` 顺序遍历各仓库，对每个仓库的每个 `zone`
-依次读取索引发现阶段命中的 `INDEX.md`，执行「相对链接重写 → 指针条目抽取 → 分区聚合」三步处理
+`collectRepoIndexSections` 按全局配置 `repos` 顺序遍历各仓库，读取并校验仓库 `patchouli-go.yaml`，
+随后对每个 `zone` 依次读取命中的 `INDEX.md`，执行「仓内相对链接重写 → 指针条目抽取 → 按仓库分层聚合」
 
 
-### 相对链接重写
+### 仓内相对链接重写
 
-`rewriteIndexRelativeLinks` 扫描正文中的所有行内 Markdown 链接 `[label](target)`：
+由于渲染阶段会在每个 `## Repo: <repo>` 头部统一声明 `Path: ~/...`，
+条目内的链接不需要重复完整仓库路径，由 `rewriteIndexLinksToRepoRelative` 改写为相对于仓库根的路径：
 
 - **跳过不改写**：外部协议 (`http:`、`https:`、`mailto:`、`tel:`、`data:`)、绝对路径 (`/`)、
   家目录路径 (`~`)、页内锚点 (`#`) 以及含占位符 (`<`、`>`、`*`、`...`、`…`) 的目标
-- **改写规则**：分离文件路径与可选 `#anchor`，将文件路径基于当前 `INDEX.md` 所在目录执行 `path.resolve`，
-  再经 `toDisplayPath` 归约为 `~/...` 写法 (位于 `$HOME` 之外时保留绝对路径)，最后拼回 `#anchor`
-
-经过这一步后，Agent 在任意业务项目工作目录下收到注入内容时，都能直接拿链接路径调用读文件工具，
-不需要再反推仓库根路径或拼接相对目录
+- **仓内目标改写**：分离路径部分与可选 `#anchor`，基于当前 `INDEX.md` 所在目录执行 `path.resolve`
+  得到绝对路径后，换算为相对于 `repoRoot` 的 POSIX 路径 (保留目录链接末尾的 `/`)，再拼回 `#anchor`
+  - 例如 `rules/INDEX.md` 中的 `[cli-tool.md](cli-tool.md)` 改写为 `[cli-tool.md](rules/cli-tool.md)`
+  - `lessons/INDEX.md` 中的 `[browser-runtime/](browser-runtime/)` 改写为 `[browser-runtime/](lessons/browser-runtime/)`
+  - `hosts/workstation-a/rules/INDEX.md` 中的 `[host-ops.md](host-ops.md)`
+    改写为 `[host-ops.md](hosts/workstation-a/rules/host-ops.md)`
+- **跨出仓库根的相对链接**：若解析结果越出 `repoRoot` (相对路径以 `..` 开头)，
+  自动回退为 `toDisplayPath` 生成的 `~/...` 路径，防止链接失效
 
 
 ### 指针条目抽取
 
 `extractIndexPointerLines` 负责从改写后的 `INDEX.md` 中抽取可导航的指针行，
-这是「`INDEX.md` 开头标题与说明在注入结果中被移除」的直接原因
+同时移除重复的文件头与空占位说明
 
 解析器按行顺序执行状态机，规则如下：
 
@@ -165,10 +184,10 @@ CLI 允许通过 `--hostname`、`--platform` 覆盖设备信息，另支持 `--z
 
 | `INDEX.md` 内容类型 | 是否保留 | 原因与边界说明 |
 | :--- | :--- | :--- |
-| `- 触发条件 → [doc.md](doc.md)` 及缩进续行 | 保留 | 核心导航条目，多行折行合并为单行以压缩注入体积 |
-| `* 触发条件 → [doc.md](doc.md)` | 保留 | 与 `- ` 等价的无序列表项 |
+| `- [topic/](topic/) — 主题概述` 及缩进续行 | 保留 | 目录或文件导航条目，多行折行合并为单行以压缩注入体积 |
+| `* [doc.md](doc.md) — 主题概述` | 保留 | 与 `- ` 等价的无序列表项 |
 | 开头 `#` / `##` 标题、引导段、`>` 引用 | 丢弃 | 多仓多端拼接时标题与说明高度重复，保留会稀释首轮上下文 |
-| 无链接的占位文本或纯文字列表项 | 丢弃 | 如 `*(暂无顶层条目)*`，无法指向具体文档，避免产生空分段噪声 |
+| 无链接的占位文本或纯文字列表项 | 丢弃 | 如 `*(暂无顶层条目)*`，无法指向具体目录或文档，避免产生空分区 |
 | 有序列表 (`1. ...`)、表格 | 丢弃 | 当前解析器仅识别 `- ` / `* ` 无序列表语法 |
 | 代码块与 frontmatter | 按行判定 | 解析器不跟踪围栏状态；仅因内部通常不含带链接列表项而被跳过 |
 
@@ -176,32 +195,40 @@ CLI 允许通过 `--hostname`、`--platform` 覆盖设备信息，另支持 `--z
 应使用 `<...>` 占位符或避免写成 `- [a](b)` 列表行，防止被误当作真实索引条目收集
 
 
-### 分区聚合与空项跳过
+### 按仓库与分区聚合
 
 - 单个 `INDEX.md` 若抽取结果为空 (`pointers.length === 0`)，不计入 `sourceIndexCount` 与 `indexCount`
 - 同一座仓库的同一 `zone` 下，来自 `top`、`hosts/<tag>`、`hosts/<hostname>` 的全部条目按发现顺序合并进同一个
-  `IndexSection` (`repoName` 取 `path.basename(repoRoot)`)，不保留子文件各自的标题分层
-- 若某个 `(repo, zone)` 合并后 `items` 为空，不生成该 `IndexSection`；
-  若某座仓库所有 `zone` 均为空，该仓库不计入 `reposLoaded`
+  `ZoneIndexSection`；由于链接已改写为仓内相对路径 (`rules/...` vs `hosts/<scope>/rules/...`)，
+  设备增量来源仍然一目了然
+- 同一座仓库的所有非空 `ZoneIndexSection` 归组到同一个 `CollectedRepoIndexes`
+  (携带 `repoName`、`repoDisplayPath`、`scope`、`entry` 与 `zones[]`)
+- 若某座仓库所有 `zone` 均为空，不生成该仓库分段且不计入 `reposLoaded`
 
 
-## 模板加载与聚合渲染规则
+## 分层模板加载与聚合渲染规则
 
-展示文案与排版结构独立存放于 `skills/patchouli-go/references/session-start-context.template.md`，
-由 `lib/indexes/render.ts` 加载并渲染，修改提示语或分段格式无需改动 TypeScript 代码
+展示文案、XML 隔离边界与排版结构独立存放于
+`skills/patchouli-go/references/session-start-context.template.md`，
+由 `lib/indexes/render.ts` 加载并渲染，修改背景说明或层级格式无需改动 TypeScript 代码
 
 
-### 模板格式约定
+### 三段式模板格式约定
 
 1. **顶部说明注释剥离**：`loadSessionStartTemplate` 使用线性循环剥离文件开头连续的 HTML 注释块
    (`<!-- ... -->`)，允许维护者在模板顶部写清变量说明而不消耗实际注入 token
-2. **分段标记切分**：模板正文必须包含分段标记 `<!-- === SECTION === -->` (约定独占一行)，缺失时抛出错误；
-   标记之前为外层模板 `outer`，标记之后为单分段模板 `section`
+2. **三段切分标记**：模板正文必须按顺序包含 `<!-- === REPO === -->` 与 `<!-- === ZONE === -->`
+   两处分段标记 (约定独占一行)，缺失或顺序颠倒时抛出错误，切分为：
+   - `outer`: 顶层包裹模板，使用 `<patchouli-go-inject-index> ... </patchouli-go-inject-index>`
+     明确隔离注入上下文，开头交代 `patchouli-go` 背景、核心分区概念与消费方式
+   - `repo`: 单座仓库模板，输出 `## Repo: {{repo}}`、`- Scope: {{scope}}`、
+     `- Path: \`{{repo_path}}\`，仓库内协作消费前先读: \`{{repo}}/{{entry}}\`` 与 `{{zones}}`
+   - `zone`: 单个分区模板，输出 `### {{zone}}` 与 `{{items}}`
 3. **占位变量替换**：
-   - `outer` 支持 `{{hostname}}` (本机短主机名) 与 `{{sections}}` (各渲染分段以 `\n\n` 拼接)
-   - `section` 支持 `{{repo}}` (`section.repoName`)、`{{zone}}` (`rules` 或 `lessons`) 与
-     `{{items}}` (`section.items` 以 `\n` 拼接)
-4. **空结果处理**：若 `collected.sections.length === 0`，`renderSessionStartContext` 直接返回空字符串
+   - `outer`: `{{hostname}}`、`{{config_path}}`、`{{repos}}` (各仓库段以 `\n\n` 拼接)
+   - `repo`: `{{repo}}`、`{{scope}}`、`{{repo_path}}`、`{{entry}}`、`{{zones}}` (各分区段以 `\n\n` 拼接)
+   - `zone`: `{{repo}}`、`{{zone}}`、`{{items}}` (各条目以 `\n` 拼接)
+4. **空结果处理**：若 `collected.repos.length === 0`，`renderSessionStartContext` 直接返回空字符串
 
 
 ## 多客户端 Hook 协议封装
@@ -251,25 +278,26 @@ CLI 允许通过 `--hostname`、`--platform` 覆盖设备信息，另支持 `--z
 | :--- | :--- | :--- |
 | 仓库来源 | 全局配置中的全部 `repos` | 仅针对单座仓库 (`--repo` 或自动推导) |
 | 索引发现 | `resolveApplicableIndexes` | `resolveApplicableIndexes` (完全一致) |
+| 背景与仓库元信息 | XML 包裹 + `patchouli-go` 简介 + `Scope` / `Path` / `entry` | 仅输出 `repo`、`host` 与 `tags` 头 |
 | 开头标题与说明 | 解析收集时剥离，只留带链接列表项 | 原样全文输出，保留标题、说明与占位 |
-| 相对链接 | 改写为 `~/...` 直达路径 | 保持仓库内原始相对路径 |
-| 多层 `hosts/` 归属 | 同仓同区扁平合并为一个 `Section` | 每份保留独立头与 `[top]` / `[tag:<name>]` / `[host:<hostname>]` 标签 |
+| 相对链接 | 改写为仓内相对路径 (跨仓回退 `~/...`) | 保持 `INDEX.md` 原始相对路径 |
+| 多层 `hosts/` 归属 | 按仓库分组后，同仓同区合并，相对路径自带 `hosts/` 前缀 | 每份保留独立头与 `[top]` / `[tag:<name>]` / `[host:<hostname>]` 标签 |
 
 
-## `INDEX.md` 编写约定与已知取舍
+## `INDEX.md` 编写约定与 Lint 协同边界
 
-由上述解析规则反推，编写 `rules/INDEX.md` 与 `lessons/INDEX.md` (含 `hosts/` 下索引) 需遵守以下约定：
+由上述解析与渐进式披露规则，编写 `rules/INDEX.md` 与 `lessons/INDEX.md` (含 `hosts/` 下索引) 遵循以下约定：
 
-1. **每条索引必须使用 `- ` 或 `* ` 无序列表项，并包含指向目标文档的 `[label](path)` 链接**
-2. **多行折行必须缩进至少 2 个空白字符**，确保触发条件与目标链接合并为同一条目
-3. **不要将必须让 Agent 遵守的语义约束只写在 `INDEX.md` 开头段落、无链接条目或 `##` 标题里**；
-   这类内容仅作人类阅读引导，启动 Hook 不会将其注入会话，关键规则应放在具体规则文件并由列表项指向
-
-**已知取舍与后续演进边界**
-
-- **子分类标题 (`##`) 当前不保留**：如果后续单仓索引条目增多、确需按 `##` 子类分组注入，
-  可在 `extractIndexPointerLines` 中增加「仅当某 `##` 标题下存在有效指针条目时保留该标题」的规则，
-  同步更新本文档与 `tests/patchouli.test.ts`
-- **索引格式尚未纳入 `lint.ts` 强拦截**：目前 `lint.ts` 校验「所有文档均被所属 `INDEX.md` 链接」，
-  尚未强制要求这些链接必须出现在 `- ` / `* ` 列表项中；若出现维护者误用有序列表或表格导致启动漏注入，
-  应在 `lib/lint/engine.ts` 补充对应规则
+1. **稳定主题目录优先**：索引描述聚焦「这里讨论什么主题 / 规范」，避免把内部具体子命令、特定域名或一次性症状写进总索引，
+   让 Agent 自行决定是否按需深入阅读
+2. **`lessons/` 指向主题目录**：顶层 `lessons/INDEX.md` 指向 `lessons/<topic>/` 目录；
+   主题目录内可自由拆分多篇文档，文档较多时在目录内放置子 `INDEX.md`
+3. **无序列表与缩进续行**：每条索引必须使用 `- ` 或 `* ` 无序列表项并包含 `[label](path)` 链接；
+   多行折行必须缩进至少 2 个空白字符
+4. **不在 `INDEX.md` 开头段存放唯一语义约束**：开头标题与引导语仅供人类与 `--cat` 阅读，
+   启动 Hook 不会将其注入会话
+5. **与 `lint.ts` 的两层可达性校验协同**：
+   - `rules/INDEX.md` 与 `lessons/INDEX.md` 既可以直接链接单个 `.md` 文档，也可以链接主题目录 (如 `browser-runtime/`)
+   - 若某主题目录下存在子 `INDEX.md` (如 `lessons/browser-runtime/INDEX.md`)，顶层索引链接该目录或其子 `INDEX.md` 即视为覆盖，
+     子目录内的全部文档由该子 `INDEX.md` 负责覆盖校验
+   - 若某主题目录没有子 `INDEX.md`，顶层索引链接该目录即覆盖其下全部文档

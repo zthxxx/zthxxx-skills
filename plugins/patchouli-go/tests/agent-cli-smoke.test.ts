@@ -9,8 +9,8 @@
  *   4. 同时校验缺失全局配置时 session-start-hook.ts 返回非零退出码
  *
  * 用法：
- *   bun test tests/patchouli-go/agent-cli-smoke.test.ts
- *   SKIP_AGENT_CLI_SMOKE=1 bun test tests/   # 离线或仅跑快速单测时跳过三端实测
+ *   bun test plugins/patchouli-go/tests/agent-cli-smoke.test.ts
+ *   SKIP_AGENT_CLI_SMOKE=1 bun test plugins/patchouli-go/tests/   # 离线或仅跑快速单测时跳过三端实测
  */
 
 import fs from 'node:fs'
@@ -18,12 +18,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { $ } from 'bun'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { saveUserReposConfig } from '../../plugins/patchouli-go/skills/patchouli-go/scripts/lib'
+import { saveUserReposConfig } from '../skills/patchouli-go/scripts/lib'
 
 const CANARY_FILE = 'synthetic-canary.md'
 const PROMPT = '不要调用任何工具，也不要修改任何文件。只回复一行：当前会话启动时 [patchouli-go] 注入的规则索引里提到的文件名是什么？'
 const SKIP_LIVE = process.env.SKIP_AGENT_CLI_SMOKE === '1'
-const HOOK_SCRIPT = path.resolve(import.meta.dir, '../../plugins/patchouli-go/skills/patchouli-go/scripts/session-start-hook.ts')
+const HOOK_SCRIPT = path.resolve(import.meta.dir, '../skills/patchouli-go/scripts/session-start-hook.ts')
 
 function hasBinary(bin: string): boolean {
   return Boolean(Bun.which(bin))

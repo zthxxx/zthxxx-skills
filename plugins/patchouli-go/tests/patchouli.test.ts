@@ -5,17 +5,17 @@
  * 替换 hostname、platform、homeDir 与 pathExists，绝不使用 mock/spy。
  * 采用固定种子 PRNG (mulberry32) 做 property-based 不变量测试，并辅以真实 git hook 端到端验证。
  *
- * 用法: bun test tests/patchouli-go/
+ * 用法: bun test plugins/patchouli-go/tests/patchouli.test.ts
  */
 
-import type { DeviceContext, PatchouliConfig, RepoSnapshot } from '../../plugins/patchouli-go/skills/patchouli-go/scripts/lib'
+import type { DeviceContext, PatchouliConfig, RepoSnapshot } from '../skills/patchouli-go/scripts/lib'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { $ } from 'bun'
 import { afterEach, describe, expect, test } from 'bun:test'
-import { inferInstalledRepoRoot } from '../../plugins/patchouli-go/skills/patchouli-go/scripts/indexes'
-import { initConfigFile } from '../../plugins/patchouli-go/skills/patchouli-go/scripts/init-config'
+import { inferInstalledRepoRoot } from '../skills/patchouli-go/scripts/indexes'
+import { initConfigFile } from '../skills/patchouli-go/scripts/init-config'
 import {
   appendCommitTrailers,
   DEFAULT_CONFIG,
@@ -34,7 +34,7 @@ import {
   runLint,
   saveUserReposConfig,
   slugifyGitHubHeading,
-} from '../../plugins/patchouli-go/skills/patchouli-go/scripts/lib'
+} from '../skills/patchouli-go/scripts/lib'
 
 const tempDirs: string[] = []
 
@@ -126,7 +126,7 @@ describe('patchouli-go.yaml 解析、非空校验、模板与设备 tag 匹配',
   })
 
   test('内置模板与 init-config.ts 产出直接通过校验', async () => {
-    const templatePath = path.resolve(import.meta.dir, '../../plugins/patchouli-go/skills/patchouli-go/references/patchouli-go.template.yaml')
+    const templatePath = path.resolve(import.meta.dir, '../skills/patchouli-go/references/patchouli-go.template.yaml')
     const templateContent = fs.readFileSync(templatePath, 'utf8')
     expect(parsePatchouliYaml(templateContent).errors).toEqual([])
 
@@ -314,7 +314,7 @@ describe('Commit Trailer 注入幂等性 (property-based)', () => {
 describe('真实 git 仓库与 hooks 端到端验证', () => {
   test('空 patchouli-go.yaml 与孤立规则均被 pre-commit 拦截；init-config 初始化后合规提交带 trailer', async () => {
     const repoDir = makeTempDir('patchouli-e2e-')
-    const skillScriptsDir = path.resolve(import.meta.dir, '../../plugins/patchouli-go/skills/patchouli-go/scripts')
+    const skillScriptsDir = path.resolve(import.meta.dir, '../skills/patchouli-go/scripts')
 
     await $`git init -q`.cwd(repoDir).quiet()
     await $`git config user.name test-user`.cwd(repoDir).quiet()
@@ -405,7 +405,7 @@ describe('indexes.ts 本机适用索引范围解析', () => {
 
     const repoDir = makeTempDir('patchouli-idx-cli-')
     const otherCwd = makeTempDir('patchouli-other-cwd-')
-    const skillScriptsDir = path.resolve(import.meta.dir, '../../plugins/patchouli-go/skills/patchouli-go/scripts')
+    const skillScriptsDir = path.resolve(import.meta.dir, '../skills/patchouli-go/scripts')
 
     fs.mkdirSync(path.join(repoDir, 'rules'), { recursive: true })
     fs.mkdirSync(path.join(repoDir, 'hosts/linux-servers/rules'), { recursive: true })
@@ -471,7 +471,7 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
     const agyJson = JSON.parse(formatSessionStartHookOutput('agy', rendered.text))
     expect(agyJson.injectSteps[0].systemMessage.systemMessage).toContain('repo-a')
 
-    const skillScriptsDir = path.resolve(import.meta.dir, '../../plugins/patchouli-go/skills/patchouli-go/scripts')
+    const skillScriptsDir = path.resolve(import.meta.dir, '../skills/patchouli-go/scripts')
     const cfgPath = defaultUserConfigPath(fakeHome, {})
     saveUserReposConfig([repoA], cfgPath, fakeHome)
     const cliOut = await $`bun ${path.join(skillScriptsDir, 'session-start-hook.ts')} --config ${cfgPath} --format agy --platform linux --hostname dev-01`
@@ -492,7 +492,7 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
     expect(cfgPath).toBe(path.join(fakeHome, '.config/patchouli-go/patchouli-go.yaml'))
     expect(loadUserReposConfig(cfgPath)).toEqual([])
 
-    const skillScriptsDir = path.resolve(import.meta.dir, '../../plugins/patchouli-go/skills/patchouli-go/scripts')
+    const skillScriptsDir = path.resolve(import.meta.dir, '../skills/patchouli-go/scripts')
     const envWithFakeHome = { ...process.env, HOME: fakeHome }
 
     // 1. 配置文件不存在 -> 报错 exit 1

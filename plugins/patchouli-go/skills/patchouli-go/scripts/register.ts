@@ -20,7 +20,7 @@ import {
   defaultUserConfigPath,
   loadUserReposConfig,
   saveUserReposConfig,
-} from './lib'
+} from './lib/config/global-config'
 
 type Action = 'init' | 'list' | 'add' | 'remove' | 'help'
 

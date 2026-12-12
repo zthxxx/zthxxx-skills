@@ -9,7 +9,8 @@
  */
 
 import fs from 'node:fs'
-import { appendCommitTrailers, getShortHostname } from './lib'
+import { appendCommitTrailers } from './lib/git/trailers'
+import { getShortHostname } from './lib/paths'
 
 const [msgFile, source] = process.argv.slice(2)
 if (!msgFile) {

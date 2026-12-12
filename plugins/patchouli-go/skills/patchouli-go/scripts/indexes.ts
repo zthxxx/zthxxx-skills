@@ -11,11 +11,12 @@
  *   bun <skill-dir>/scripts/indexes.ts [--cat] [--json] [--zone rules|lessons] [--repo <dir>] [--hostname <h>]
  */
 
-import type { IndexZone } from './lib'
+import type { IndexZone } from './lib/types'
 import fs from 'node:fs'
 import path from 'node:path'
 import { $ } from 'bun'
-import { defaultDeviceContext, resolveApplicableIndexes } from './lib'
+import { resolveApplicableIndexes } from './lib/indexes/resolve'
+import { defaultDeviceContext, inferInstalledRepoRoot } from './lib/paths'
 
 interface CliArgs {
   repoRoot?: string
@@ -57,17 +58,6 @@ function parseArgs(argv: readonly string[]): CliArgs {
     }
   }
   return args
-}
-
-/** 优先从脚本自身的安装路径 (<repo>/.agents/skills/patchouli-go/scripts) 推导所属知识经验仓库根目录 */
-export function inferInstalledRepoRoot(scriptDir: string): string | null {
-  const normalized = path.resolve(scriptDir)
-  const parts = normalized.split(path.sep)
-  const skillsIdx = parts.lastIndexOf('skills')
-  if (skillsIdx >= 2 && (parts[skillsIdx - 1] === '.agents' || parts[skillsIdx - 1] === '.claude')) {
-    return parts.slice(0, skillsIdx - 1).join(path.sep) || path.sep
-  }
-  return null
 }
 
 if (import.meta.main) {

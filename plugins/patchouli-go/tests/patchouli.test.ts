@@ -8,33 +8,36 @@
  * 用法: bun test patchouli.test.ts
  */
 
-import type { DeviceContext, PatchouliConfig, RepoSnapshot } from '../skills/patchouli-go/scripts/lib'
+import type { DeviceContext, PatchouliConfig, RepoSnapshot } from '../skills/patchouli-go/scripts/lib/types'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { $ } from 'bun'
 import { afterEach, describe, expect, test } from 'bun:test'
-import { inferInstalledRepoRoot } from '../skills/patchouli-go/scripts/indexes'
 import { initConfigFile } from '../skills/patchouli-go/scripts/init-config'
 import {
-  appendCommitTrailers,
-  DEFAULT_CONFIG,
   defaultUserConfigPath,
-  detectHookFormatFromStdin,
-  formatSessionStartHookOutput,
-  lintRepository,
-  loadConfigFromSnapshot,
   loadUserReposConfig,
   loadUserReposConfigStrict,
-  parsePatchouliYaml,
-  renderMultiRepoIndexContext,
-  resolveApplicableIndexes,
-  resolveDeviceTags,
-  rewriteIndexRelativeLinks,
-  runLint,
   saveUserReposConfig,
-  slugifyGitHubHeading,
-} from '../skills/patchouli-go/scripts/lib'
+} from '../skills/patchouli-go/scripts/lib/config/global-config'
+import {
+  DEFAULT_CONFIG,
+  loadConfigFromSnapshot,
+  parsePatchouliYaml,
+  resolveDeviceTags,
+} from '../skills/patchouli-go/scripts/lib/config/repo-config'
+import { appendCommitTrailers } from '../skills/patchouli-go/scripts/lib/git/trailers'
+import {
+  detectHookFormatFromStdin,
+  formatSessionStartHookOutput,
+} from '../skills/patchouli-go/scripts/lib/hook-protocol'
+import { collectRepoIndexSections } from '../skills/patchouli-go/scripts/lib/indexes/collect'
+import { loadSessionStartTemplate, renderSessionStartContext } from '../skills/patchouli-go/scripts/lib/indexes/render'
+import { resolveApplicableIndexes } from '../skills/patchouli-go/scripts/lib/indexes/resolve'
+import { lintRepository, runLint } from '../skills/patchouli-go/scripts/lib/lint/engine'
+import { rewriteIndexRelativeLinks, slugifyGitHubHeading } from '../skills/patchouli-go/scripts/lib/markdown'
+import { inferInstalledRepoRoot } from '../skills/patchouli-go/scripts/lib/paths'
 
 const tempDirs: string[] = []
 
@@ -454,26 +457,38 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
     fs.mkdirSync(path.join(repoA, 'lessons'), { recursive: true })
     fs.writeFileSync(path.join(repoA, 'lessons/INDEX.md'), '# Lessons\n\n*(暂无条目)*\n')
 
-    const rendered = renderMultiRepoIndexContext({
+    // 阶段 2: 收集与解析 (纯结构化 IndexSection[]，不含模板排版)
+    const collected = collectRepoIndexSections({
       repoRoots: ['~/repo-a', '~/does-not-exist'],
       device: makeDevice({ homeDir: fakeHome, hostname: 'dev-01', platform: 'linux', pathExists: p => fs.existsSync(p) }),
     })
-    expect(rendered.reposLoaded).toBe(1)
-    expect(rendered.indexCount).toBe(2)
-    expect(rendered.text).toContain('## repo-a (rules)')
-    expect(rendered.text).toContain('[foo.md](~/repo-a/rules/foo.md)')
-    expect(rendered.text).toContain('[bar.md](~/repo-a/hosts/linux-servers/rules/bar.md)')
-    expect(rendered.text).not.toContain('Intro line')
-    expect(rendered.text).not.toContain('repo-a (lessons)')
+    expect(collected.reposLoaded).toBe(1)
+    expect(collected.indexCount).toBe(2)
+    expect(collected.sections).toHaveLength(1)
+    expect(collected.sections[0]!.repoName).toBe('repo-a')
+    expect(collected.sections[0]!.zone).toBe('rules')
+    expect(collected.sections[0]!.items).toEqual([
+      '- Read [foo.md](~/repo-a/rules/foo.md)',
+      '- Read [bar.md](~/repo-a/hosts/linux-servers/rules/bar.md)',
+    ])
 
+    // 阶段 3: 模板加载与聚合渲染 (纯函数，不访问知识经验仓库文件系统)
+    const renderedText = renderSessionStartContext(collected)
+    expect(renderedText).toContain('## repo-a (rules)')
+    expect(renderedText).toContain('[foo.md](~/repo-a/rules/foo.md)')
+    expect(renderedText).toContain('[bar.md](~/repo-a/hosts/linux-servers/rules/bar.md)')
+    expect(renderedText).not.toContain('Intro line')
+    expect(renderedText).not.toContain('repo-a (lessons)')
+
+    // 阶段 4: 客户端协议封装
     expect(detectHookFormatFromStdin('{"hook_event_name":"SessionStart"}')).toBe('claude')
     expect(detectHookFormatFromStdin('{"hookEventName":"SessionStart","conversationId":"1"}')).toBe('agy')
 
-    const claudeJson = JSON.parse(formatSessionStartHookOutput('claude', rendered.text))
+    const claudeJson = JSON.parse(formatSessionStartHookOutput('claude', renderedText))
     expect(claudeJson.hookSpecificOutput.hookEventName).toBe('SessionStart')
     expect(claudeJson.hookSpecificOutput.additionalContext).toContain('repo-a')
 
-    const agyJson = JSON.parse(formatSessionStartHookOutput('agy', rendered.text))
+    const agyJson = JSON.parse(formatSessionStartHookOutput('agy', renderedText))
     expect(agyJson.injectSteps[0].systemMessage.systemMessage).toContain('repo-a')
 
     const skillScriptsDir = path.resolve(import.meta.dir, '../skills/patchouli-go/scripts')
@@ -486,19 +501,15 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
     const parsedCli = JSON.parse(cliOut)
     expect(parsedCli.injectSteps[0].systemMessage.systemMessage).toContain('hosts/linux-servers/rules/bar.md')
 
-    // 支持自定义 Markdown 模板渲染 (不变项与占位符解耦，无需改 TS 代码)
+    // 支持自定义 Markdown 模板渲染 (仅替换渲染阶段模板，无需重新收集)
     const customTpl = path.join(fakeHome, 'custom-context.template.md')
     fs.writeFileSync(
       customTpl,
       '<!-- comment -->\nHEADER {{hostname}}\n\n{{sections}}\n\n<!-- === SECTION === -->\n### {{repo}}::{{zone}}\n{{items}}\n',
     )
-    const customRendered = renderMultiRepoIndexContext({
-      repoRoots: ['~/repo-a'],
-      device: makeDevice({ homeDir: fakeHome, hostname: 'dev-01', platform: 'linux', pathExists: p => fs.existsSync(p) }),
-      templatePath: customTpl,
-    })
-    expect(customRendered.text).toContain('HEADER dev-01')
-    expect(customRendered.text).toContain('### repo-a::rules')
+    const customText = renderSessionStartContext(collected, loadSessionStartTemplate(customTpl))
+    expect(customText).toContain('HEADER dev-01')
+    expect(customText).toContain('### repo-a::rules')
   })
 
   test('固定全局配置 (~/.config/patchouli-go/patchouli-go.yaml) 缺失、为空或目录不存在时严格报错，合规时正常注入', async () => {

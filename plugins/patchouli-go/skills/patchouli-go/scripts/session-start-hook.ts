@@ -10,16 +10,13 @@
  *   bun <skill-dir>/scripts/session-start-hook.ts [--format auto|claude|codex|agy|plain] [--config <path>]
  */
 
-import type { HookOutputFormat, IndexZone } from './lib'
+import type { HookOutputFormat, IndexZone } from './lib/types'
 import path from 'node:path'
-import {
-  defaultDeviceContext,
-  defaultUserConfigPath,
-  detectHookFormatFromStdin,
-  formatSessionStartHookOutput,
-  loadUserReposConfigStrict,
-  renderMultiRepoIndexContext,
-} from './lib'
+import { defaultUserConfigPath, loadUserReposConfigStrict } from './lib/config/global-config'
+import { detectHookFormatFromStdin, formatSessionStartHookOutput } from './lib/hook-protocol'
+import { collectRepoIndexSections } from './lib/indexes/collect'
+import { loadSessionStartTemplate, renderSessionStartContext } from './lib/indexes/render'
+import { defaultDeviceContext } from './lib/paths'
 
 interface HookCliArgs {
   configPath?: string
@@ -139,18 +136,20 @@ if (import.meta.main) {
     process.exit(1)
   }
 
-  const rendered = renderMultiRepoIndexContext({
+  const collected = collectRepoIndexSections({
     repoRoots: loaded.repos,
     device,
     zones: parsed.zone ? [parsed.zone] : undefined,
   })
 
-  if (rendered.indexCount === 0) {
+  if (collected.indexCount === 0) {
     console.error(`[patchouli-go] 全局配置 (${cfgPath}) 中的仓库未找到任何 rules/INDEX.md 或 lessons/INDEX.md，请检查仓库结构。`)
     process.exit(1)
   }
 
-  const output = formatSessionStartHookOutput(resolvedFormat, rendered.text)
+  const template = loadSessionStartTemplate()
+  const renderedText = renderSessionStartContext(collected, template)
+  const output = formatSessionStartHookOutput(resolvedFormat, renderedText)
   if (output) {
     process.stdout.write(`${output}\n`)
   }

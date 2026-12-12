@@ -18,7 +18,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { $ } from 'bun'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { saveUserReposConfig } from '../skills/patchouli-go/scripts/lib'
+import { saveUserReposConfig } from '../skills/patchouli-go/scripts/lib/config/global-config'
 
 const CANARY_FILE = 'synthetic-canary.md'
 const PROMPT = '不要调用任何工具，也不要修改任何文件。只回复一行：当前会话启动时 [patchouli-go] 注入的规则索引里提到的文件名是什么？'

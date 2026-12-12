@@ -9,10 +9,11 @@
  *   bun scripts/lint.ts [--staged | --all | --post-rewrite] [--repo <dir>] [--hostname <name>]
  */
 
-import type { LintMode } from './lib'
+import type { LintMode } from './lib/types'
 import path from 'node:path'
 import { $ } from 'bun'
-import { defaultDeviceContext, lintRepository } from './lib'
+import { lintRepository } from './lib/lint/engine'
+import { defaultDeviceContext } from './lib/paths'
 
 interface CliArgs {
   mode: LintMode

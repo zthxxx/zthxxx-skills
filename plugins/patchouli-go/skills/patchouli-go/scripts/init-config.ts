@@ -13,7 +13,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { $ } from 'bun'
-import { CONFIG_FILENAME, toPosixPath } from './lib'
+import { CONFIG_FILENAME } from './lib/config/repo-config'
+import { toPosixPath } from './lib/paths'
 
 const SCHEMA_LINE_RE = /^# yaml-language-server: \$schema=.+$/m
 

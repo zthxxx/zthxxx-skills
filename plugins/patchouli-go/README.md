@@ -19,6 +19,7 @@ It bundles the `patchouli-go` skill together with isolated `SessionStart` hooks 
 
 3. **Runtime Flow & Customizable Injection Template**
    - At `SessionStart` (and post-compaction on Claude Code / Codex), `scripts/session-start-hook.ts` reads `~/.config/patchouli-go/patchouli-go.yaml`, resolves each repository's applicable top-level, `hosts/<tag>/`, and `hosts/<hostname -s>/` indexes, rewrites relative links to direct `~/` paths, and renders the payload using [session-start-context.template.md](skills/patchouli-go/references/session-start-context.template.md) (edit the Markdown template directly to adjust wording or layout without touching TypeScript).
+   - Full design specification for discovery, Markdown pointer parsing/filtering, template rendering, and client protocol framing (not synced into installed skills): [docs/session-start-injection.md](docs/session-start-injection.md).
    - The main `SKILL.md` intentionally omits plugin/hook plumbing because runtime agents receive indexes automatically; setup and lifecycle maintenance live in [references/setup.md](skills/patchouli-go/references/setup.md).
 
 

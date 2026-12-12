@@ -2,7 +2,7 @@
 
 ## Layout & Conventions
 
-- `plugins/<name>/` — self-contained multi-client plugins (`plugin.json`, `.claude-plugin/`, `.codex-plugin/`, `.antigravity-plugin/`, `hooks/`, `hooks.json`, `skills/`, `evals/`, `tests/`)
+- `plugins/<name>/` — self-contained multi-client plugins (`plugin.json`, `.claude-plugin/`, `.codex-plugin/`, `.antigravity-plugin/`, `hooks/`, `hooks.json`, `skills/`, `docs/`, `evals/`, `tests/`)
 - `skills/<name>/SKILL.md` (or `skills/<group>/<name>/SKILL.md` for a skill family) — standalone skills; tests mirror under `tests/<name>/`
 - `dict/project-words.txt` — add repo-specific technical terms here when CSpell flags them
 - Skill scripts execute directly with Bun (`bun <script>`); pre-commit runs ESLint + CSpell via `lint-staged`

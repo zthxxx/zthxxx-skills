@@ -1,6 +1,6 @@
-# CLAUDE.md
+# AGENTS.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to coding agents (Claude Code, Codex CLI, Antigravity CLI, etc.) when working with code in this repository.
 
 ## Overview
 
@@ -42,14 +42,14 @@ npm run spell
 # Run a script
 bun run <script-path>
 
-# Test skill scripts
-bun test tests/
+# Test skill scripts (unit tests only; add SKIP_AGENT_CLI_SMOKE=1 to skip live 3-CLI calls)
+bun test tests/patchouli-go/patchouli.test.ts
 
 # Plugin evaluation (Claude Code official with-without ablation, zero private repo coupling)
 claude plugin eval ./plugins/patchouli-go --ablation with-without --runs 1 --trust-plugin --no-publish
 
 # Cross-3-CLI pure-plugin SessionStart smoke test (synthetic temp fixture in os.tmpdir())
-bun tests/patchouli-go/smoke-3cli.ts
+bun test tests/patchouli-go/agent-cli-smoke.test.ts
 ```
 
 ## Repository Structure
@@ -67,7 +67,7 @@ When creating or modifying a skill:
 
 1. Place it as `skills/<name>/SKILL.md`; a skill that belongs to a family goes under the family's group dir, `skills/<group>/<name>/SKILL.md`
 2. Update `README.md` — add it to the skills listing with a brief description
-3. Update this `CLAUDE.md` — add it to the catalog below
+3. Update this `AGENTS.md` — add it to the catalog below
 
 ## Catalog
 

@@ -1,5 +1,5 @@
 /**
- * patchouli-go 跨三端纯插件 SessionStart 注入烟雾测试 (100% 合成隔离夹具，零私有仓库依赖)
+ * patchouli-go 跨三端纯插件 SessionStart 注入 smoke test (100% 合成隔离 test fixture，零私有仓库依赖)
  *
  * 需求：验证本机已安装的 Claude Code、Codex CLI、Antigravity CLI 均通过各自原生 Plugin 的
  *   SessionStart Hook 自动注入本机索引，且不依赖也不暴露任何真实私有知识经验仓库：
@@ -79,7 +79,7 @@ afterAll(() => {
   }
 })
 
-describe('patchouli-go 跨三端纯插件 SessionStart 注入烟雾测试', () => {
+describe('patchouli-go 跨三端纯插件 SessionStart 注入 smoke test', () => {
   test('缺失全局配置 patchouli-go.yaml 时 session-start-hook.ts 严格报错退出', async () => {
     const res = await $`bun ${HOOK_SCRIPT} --format plain`
       .env({ ...process.env, XDG_CONFIG_HOME: xdgEmpty })

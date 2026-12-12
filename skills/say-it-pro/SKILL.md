@@ -199,7 +199,7 @@ Agent 与 Agent 之间的沟通信息需要更多明细信息，因此不用遵�
 
 ## 用词和中英混用
 
-- 已经成立的技术名词直接用英文：schema、pipeline、sandbox、monorepo、Race Condition
+- 已经成立的技术名词直接用英文：schema、pipeline、sandbox、monorepo、Race Condition、fixture、smoke test
 - 中文只留业务称呼和业务逻辑这类需要日常沟通里共用的内容
 - 常见简单英文词保持英文：Case、Step、flow、error、retry
 - 英文专名、产品名、技术名词保持正确大小写：Bug、Harness、AI Friendly
@@ -293,9 +293,10 @@ Agent 与 Agent 之间的沟通信息需要更多明细信息，因此不用遵�
 - 钉死 → 确定、锁定、固定
 - 全绿 → 全部通过
 - 躲开 → 避免
-- 门 (表示拦截卡点时) → 卡点，检查
+- 门 / 门禁 (表示拦截卡点时) → 拦截检查、卡点、检查、lint
 - 落点 → 存放在、存放位置、保存位置、写入位置、写到、写在、输出位置
-- 台帐 → 汇总、看板、指标
+- 台帐 → 表、汇总表、看板、明细表、指标
+- 夹具 -> 可保留英文 fixture / test fixture 、中文用 测试用例、测试 cases
 - 桥梁 (表达关联时) → 关联、联系
 - 测试轨道 → 测试链路、验证链路
 - 藏、治、松、松紧 (孤立使用时) → 把话说全，例如「不遮掩代价」「该松还是该紧」

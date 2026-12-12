@@ -485,6 +485,20 @@ describe('session-start-hook 与客户端 Hook 安装器', () => {
       .text()
     const parsedCli = JSON.parse(cliOut)
     expect(parsedCli.injectSteps[0].systemMessage.systemMessage).toContain('hosts/linux-servers/rules/bar.md')
+
+    // 支持自定义 Markdown 模板渲染 (不变项与占位符解耦，无需改 TS 代码)
+    const customTpl = path.join(fakeHome, 'custom-context.template.md')
+    fs.writeFileSync(
+      customTpl,
+      '<!-- comment -->\nHEADER {{hostname}}\n\n{{sections}}\n\n<!-- === SECTION === -->\n### {{repo}}::{{zone}}\n{{items}}\n',
+    )
+    const customRendered = renderMultiRepoIndexContext({
+      repoRoots: ['~/repo-a'],
+      device: makeDevice({ homeDir: fakeHome, hostname: 'dev-01', platform: 'linux', pathExists: p => fs.existsSync(p) }),
+      templatePath: customTpl,
+    })
+    expect(customRendered.text).toContain('HEADER dev-01')
+    expect(customRendered.text).toContain('### repo-a::rules')
   })
 
   test('固定全局配置 (~/.config/patchouli-go/patchouli-go.yaml) 缺失、为空或目录不存在时严格报错，合规时正常注入', async () => {

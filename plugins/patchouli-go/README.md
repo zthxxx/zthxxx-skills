@@ -17,8 +17,8 @@ It bundles the `patchouli-go` skill together with isolated `SessionStart` hooks 
    - Both global and per-repository YAML files follow YAML 1.2 (`%YAML 1.2` + `---`) with `# yaml-language-server: $schema=...`, and the global file header documents `patchouli-go` and its GitHub URL.
    - **Strict Fail-Loud Validation**: If `~/.config/patchouli-go/patchouli-go.yaml` is missing, malformed, has an empty `repos` list, lacks `$schema` / `%YAML 1.2`, or references a non-existent directory, `session-start-hook.ts` exits non-zero (`exit 1`) with an actionable error message prompting you to configure it or uninstall the plugin.
 
-3. **Runtime Flow**
-   - At `SessionStart` (and post-compaction on Claude Code / Codex), `scripts/session-start-hook.ts` reads `~/.config/patchouli-go/patchouli-go.yaml`, resolves each repository's applicable top-level, `hosts/<tag>/`, and `hosts/<hostname -s>/` indexes, rewrites relative links to direct `~/` paths, prepends a brief reminder not to scan `board/`, and injects the merged index (~3–4 KB) into initial context.
+3. **Runtime Flow & Customizable Injection Template**
+   - At `SessionStart` (and post-compaction on Claude Code / Codex), `scripts/session-start-hook.ts` reads `~/.config/patchouli-go/patchouli-go.yaml`, resolves each repository's applicable top-level, `hosts/<tag>/`, and `hosts/<hostname -s>/` indexes, rewrites relative links to direct `~/` paths, and renders the payload using [session-start-context.template.md](skills/patchouli-go/references/session-start-context.template.md) (edit the Markdown template directly to adjust wording or layout without touching TypeScript).
    - The main `SKILL.md` intentionally omits plugin/hook plumbing because runtime agents receive indexes automatically; setup and lifecycle maintenance live in [references/setup.md](skills/patchouli-go/references/setup.md).
 
 

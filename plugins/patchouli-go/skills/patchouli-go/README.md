@@ -15,5 +15,6 @@
   [references/patchouli-go.schema.json](references/patchouli-go.schema.json)
 - 全局配置模板与 Schema (`~/.config/patchouli-go/patchouli-go.yaml`)：[references/global-config.template.yaml](references/global-config.template.yaml)、
   [references/global-config.schema.json](references/global-config.schema.json)
+- `SessionStart` 注入排版模板：[references/session-start-context.template.md](references/session-start-context.template.md)
 - 脚本：`scripts/indexes.ts`、`scripts/register.ts`、`scripts/session-start-hook.ts`、
   `scripts/init-config.ts`、`scripts/lint.ts`、`scripts/commit-msg.ts`、`scripts/install-hooks.ts` 与 `scripts/hooks/` (仅依赖 Bun，无第三方 npm 依赖)

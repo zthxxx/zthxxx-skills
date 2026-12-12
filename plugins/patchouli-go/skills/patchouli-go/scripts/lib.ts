@@ -1122,6 +1122,48 @@ const MD_LIST_ITEM_RE = /^\s*[-*]\s+/
 const MD_CONTINUATION_RE = /^\s{2,}\S/
 
 const CJK_TRAILING_PUNCTUATION_RE = /[，、。；：]$/
+const TEMPLATE_SECTION_MARKER = '<!-- === SECTION === -->'
+
+export interface SessionStartTemplate {
+  outer: string
+  section: string
+}
+
+export function defaultSessionStartTemplatePath(): string {
+  return path.resolve(import.meta.dir, '..', 'references', 'session-start-context.template.md')
+}
+
+function stripLeadingHtmlComments(raw: string): string {
+  let rest = raw.trimStart()
+  while (rest.startsWith('<!--')) {
+    const closeIdx = rest.indexOf('-->')
+    if (closeIdx === -1) {
+      break
+    }
+    rest = rest.slice(closeIdx + 3).trimStart()
+  }
+  return rest.trim()
+}
+
+export function loadSessionStartTemplate(templatePath = defaultSessionStartTemplatePath()): SessionStartTemplate {
+  const raw = fs.readFileSync(templatePath, 'utf8')
+  const body = stripLeadingHtmlComments(raw)
+  const markerIdx = body.indexOf(TEMPLATE_SECTION_MARKER)
+  if (markerIdx === -1) {
+    throw new Error(`SessionStart 注入模板缺少分段标记 "${TEMPLATE_SECTION_MARKER}": ${templatePath}`)
+  }
+  const outer = body.slice(0, markerIdx).trim()
+  const section = body.slice(markerIdx + TEMPLATE_SECTION_MARKER.length).trim()
+  return { outer, section }
+}
+
+function applyTemplateVars(template: string, vars: Record<string, string>): string {
+  let out = template
+  for (const [key, value] of Object.entries(vars)) {
+    out = out.replaceAll(`{{${key}}}`, value)
+  }
+  return out
+}
 
 /** 仅提取 INDEX.md 中包含链接的真实指针条目，过滤冗余标题、引导废话与空占位说明 */
 export function extractIndexPointerLines(markdown: string): string[] {
@@ -1166,14 +1208,16 @@ export function extractIndexPointerLines(markdown: string): string[] {
   return items
 }
 
-/** 聚合一个或多个知识经验仓库在本机适用的全部 INDEX.md，用于 SessionStart 自动注入 */
+/** 聚合一个或多个知识经验仓库在本机适用的全部 INDEX.md，按 Markdown 模板渲染供 SessionStart 注入 */
 export function renderMultiRepoIndexContext(options: {
   repoRoots: readonly string[]
   device?: DeviceContext
   zones?: readonly IndexZone[]
+  templatePath?: string
 }): MultiRepoIndexContext {
   const device = options.device ?? defaultDeviceContext()
   const pathExists = device.pathExists ?? (absPath => fs.existsSync(absPath))
+  const template = loadSessionStartTemplate(options.templatePath)
   const sections: string[] = []
   let reposLoaded = 0
   let indexCount = 0
@@ -1209,7 +1253,11 @@ export function renderMultiRepoIndexContext(options: {
       }
       if (pointers.length > 0) {
         repoHasEntries = true
-        sections.push(`## ${repoName} (${zone})\n${pointers.join('\n')}`)
+        sections.push(applyTemplateVars(template.section, {
+          repo: repoName,
+          zone,
+          items: pointers.join('\n'),
+        }))
       }
     }
 
@@ -1222,10 +1270,13 @@ export function renderMultiRepoIndexContext(options: {
     return { text: '', reposLoaded: 0, indexCount: 0 }
   }
 
-  const header = `[patchouli-go] Applicable indexes (host: ${device.hostname}): read the linked file directly when a trigger matches; open \`board/\` only from a user-given path.`
+  const text = applyTemplateVars(template.outer, {
+    hostname: device.hostname,
+    sections: sections.join('\n\n'),
+  })
 
   return {
-    text: `${header}\n\n${sections.join('\n\n')}`,
+    text,
     reposLoaded,
     indexCount,
   }

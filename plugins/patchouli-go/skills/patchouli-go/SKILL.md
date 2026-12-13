@@ -1,6 +1,8 @@
 ---
 name: patchouli-go
-description: 跨项目、跨设备、多 Agent 协同、Agent 与人协作的知识经验在仓库如何管理/使用的协作规范；管理维护仓库的规则 rules、经验 lessons、设备差异 hosts、讨论板 board 与分层索引渐进式披露索引；读取知识经验时、更新维护知识经验时使用；
+description: |
+  定义跨项目、跨设备、多 Agent 协同、Agent 与人协作的知识经验在仓库如何管理/使用的协作规范，
+  管理维护仓库的规则 rules、经验 lessons、设备差异 hosts、讨论板 board 与分层索引渐进式披露索引；读取知识经验仓库时、更新维护知识经验时使用；
 ---
 
 # `patchouli-go`：跨项目知识经验仓库协作规范
@@ -24,14 +26,16 @@ description: 跨项目、跨设备、多 Agent 协同、Agent 与人协作的知
 
 ## 知识经验仓库目录分类
 
-以下仅列本 skill 定义的知识协作目录与配置文件。
+以下仅列本 skill 定义的知识协作目录与配置文件，
+一个仓库顶层有 `patchouli-go.yaml` 的配置文件的时候，才被视为使用和由本 skill `patchouli-go` 管理的知识经验仓库，没有则不是此模式管理的；
+
 > skill 安装目录与 lock 文件、`docs/`、`scripts/` 等其他与知识协作本身无关的目录不由本 skill 定义，由仓库按需自理：
 
 ```text
 <知识经验仓库>/
 ├── AGENTS.md          # 由 setup 写入的协作指引 + 本仓库路径、设备与引用边界
 ├── README.md          # 由 setup 写入的人类阅读概览
-├── patchouli-go.yaml  # 仓库元信息配置 (必填 scope、可选 entry 与 host_tags，带 Schema 校验)
+├── patchouli-go.yaml  # 仓库元信息配置
 ├── rules/             # 规则区：长期遵守的操作约定
 │   ├── INDEX.md       # 规则目录索引 (稳定规范主题概览)
 │   └── <topic>.md
@@ -39,21 +43,25 @@ description: 跨项目、跨设备、多 Agent 协同、Agent 与人协作的知
 │   ├── INDEX.md       # 经验总索引 (指向各主题目录)
 │   └── <topic>/
 │       ├── INDEX.md   # 可选：目录下文档较多时的主题子索引
-│       └── <slug>.md
+│       └── <sub-topic>.md
 ├── board/             # 讨论板：跨项目异步协作白板
-│   └── <YYMMDDHHmm>-<slug>/
-│       ├── whiteboard.md
-│       └── <channel>.md   # 按需建立的子频道 (如 subagent 分工)
-└── hosts/             # 可选目录：按设备分组 tag 或单机 hostname 存放差异内容
+│   └── <YYMMDDHHmm>-<topic>/
+│       ├── whiteboard.md  # 总体的讨论白板文档入口
+│       └── <channel>.md   # 按需建立的子频道 (如 subagents 分工)
+└── hosts/                 # 可选目录：按设备分组 tag 或单机 hostname 存放差异内容
     ├── <tag>/             # 同类设备共享的规则与经验
     │   ├── README.md
     │   ├── rules/
     │   └── lessons/
-    └── <hostname>/        # 单台设备独有差异，目录名取 hostname -s
+    └── <hostname>/        # 单台设备独有差异，目录名取 `hostname -s`
         ├── README.md
         ├── rules/
         └── lessons/
 ```
+
+rules 是具体做事的原则，也可能还有一些部分具体的要执行的方式，但它尽量应该是原则性指导
+lessons 是客观的信息，用于不同做事的时候去消费的
+board 是 multi agents 跨项目异步协作的讨论白板，用于记录思考、讨论、共识、分工与下一步计划，避免在规则与经验、代码中直接写过多的思考细节
 
 
 ### 规则 `rules/`
@@ -70,10 +78,11 @@ description: 跨项目、跨设备、多 Agent 协同、Agent 与人协作的知
   并概括该话题讨论范围，不把零散叶子文件与细碎症状摊平到顶层索引。主题目录内可自由拆分多篇文档，
   文档较多时在目录内维护子 `INDEX.md`；新增话题目录或调整顶层结构时，在同一个 commit 中同步更新顶层 `INDEX.md`
 - **新建与迁移权限**：Agent 默认不主动新建话题或迁入新经验，仅在用户明确要求往指定知识经验仓库写入或迁移时执行
-- **读取与维护**：由 Agent 自动触发；结合任务上下文判断话题相关或用户直接给出目录路径时主动读取，发现过时、修正或补充实测时直接维护
+- **读取与维护**：由 Agent 自动触发；结合任务上下文判断话题相关或用户直接给出目录路径时主动读取，有主动发现过时、修正或补充实测时对它直接维护的责任
 - **元信息与来源**：建议在 frontmatter 记录 `symptom`、`conclusion`、`applies-to`、`verified`、`status`
   (`current` 或 `superseded by <路径>`) 与一手 `sources` (`<仓库>@<commit>` 与文档锚点，未推送时注明)。
   被取代的旧经验保留文件并在 `status` 指向新文件，保护外部链接不断；未核实的推测明确标「未核实」
+- **文件引用路径写法**：仓库内引用一律用相对路径，引用仓库外路径统一用 `~/` 开头，禁止出现包含用户名的绝对路径
 
 
 ### 讨论板 `board/`
@@ -86,20 +95,17 @@ description: 跨项目、跨设备、多 Agent 协同、Agent 与人协作的知
 - **关闭**：事情完成或放弃时原地将 `status` 改为 `closed` 并写明结果，不移动目录，防止外部引用失效
 
 
-## 设备分层 (`hosts/`)
+## 设备分层 (`hosts/<host>`)
 
-- **自动解析读取范围**：不依赖在每个文件手写分层说明，直接运行 `bun <skill-dir>/scripts/indexes.ts`
-  (或加 `--cat` 一次性读出正文)，脚本按「顶层 → 本机所属 `hosts/<tag>/` → 本机 `hosts/<hostname -s>/`」
-  返回当前设备实际存在的 `INDEX.md` 列表
 - **增量优先、不放副本**：同一主题在设备间有局部差异时，共同部分留顶层，tag 或单机目录只写差异增量，避免多份说法冲突
-- **设备目录不设 `board/`**：讨论板按事项组织，跨设备共用同一个 thread
-- **路径写法**：仓库内引用一律用相对路径，引用仓库外路径统一用 `~/` 开头，禁止出现包含用户名的绝对路径
+- **目录结构**：设备目录下面与外层一样，同样有 `rules/` 和 `lessons/` ，并且其协作规范和维护规范也是一致的。
+  但是 host 的设备目录下面不再嵌套 `hosts/` `board/` 目录, 讨论板按事项组织，跨设备共用同一个 thread
 
 
 ## 配置文件 `patchouli-go.yaml`
 
 仓库目录结构 (`rules/`、`lessons/`、`board/`、`hosts/`) 均由本 skill 固定约定，无需在配置里重复声明。
-每座受 `patchouli-go` 管理的知识经验仓库根目录均须提供 `patchouli-go.yaml` 以声明仓库定位 (`scope`)，
+每个受 `patchouli-go` 管理的知识经验仓库根目录均须提供 `patchouli-go.yaml` 以声明仓库定位 (`scope`)，
 不得留空或写空字段，模板见 [patchouli-go.template.yaml](references/patchouli-go.template.yaml)
 (可运行 `bun <skill-dir>/scripts/init-config.ts` 生成)，
 顶部须通过 `# yaml-language-server: $schema=...` 指向 [patchouli-go.schema.json](references/patchouli-go.schema.json)
@@ -126,14 +132,18 @@ description: 跨项目、跨设备、多 Agent 协同、Agent 与人协作的知
 
 全局入口与知识经验仓库之间采用跨客户端兼容的分层索引与渐进式披露机制 (不依赖特定客户端的 `@` 展开语法)，运转方式与 Coding Agent 加载 skills 一致：
 
-1. **获取本机适用索引**：若当前会话启动时已自动注入 `<patchouli-go-inject-index>` 目录地图，按任务相关性直接查阅对应目录或文档；
-   若未注入或上下文压缩后丢失，查阅全局 `AGENTS.md` / `CLAUDE.md` 指向的知识经验仓库 `AGENTS.md`，
-   运行 `bun <skill-dir>/scripts/indexes.ts --cat` 解析本机适用的顶层、`hosts/<tag>/` 与 `hosts/<hostname -s>/` 索引
-2. **按需展开正文、不主动扫描 `board/`**：根据目录地图自主判断需要下钻的规则文件或经验主题目录，非用户要求不主动扫描仓库目录或 `board/`
+patchouli-go plugin 在安装时会注入 SessionStart Hooks，用来在 Agent 启动时注入一遍知识经验仓库的索引文件内容
+
+如果你看到上下文开头并没有 `<patchouli-go-inject-index>` 目录地图这一段注入内容，那么说明 Hooks 自动注入的机制已经坏掉了，
+需要修复，应该重新运行 patchouli-go Setup 方案，
+并在本次对话中 fallback 到使用脚本来帮你找出需要关注的索引内容，而不依赖在每个文件手写分层说明：
+
+直接运行 `bun <skill-dir>/scripts/indexes.ts`，
+脚本按「顶层 → 本机所属 `hosts/<tag>/` → 本机 `hosts/<hostname -s>/`」
+返回当前设备实际存在的 `INDEX.md` 列表 (或加 `--cat` 一次性读出正文)，按任务相关性直接查阅对应目录或文档
 
 
-
-## Lint 检查 与多 Agent 并发
+## 维护知识经验仓库时的 Lint 检查 与多 Agent 并发
 
 - **运行方式**：`bun <skill-dir>/scripts/lint.ts` (默认检查暂存区 `--staged`，全量检查加 `--all`)；
   安装 git hooks 运行 `bun <skill-dir>/scripts/install-hooks.ts`
@@ -141,7 +151,7 @@ description: 跨项目、跨设备、多 Agent 协同、Agent 与人协作的知
   1. 仓库根目录必须存在非空 `patchouli-go.yaml`，顶部带 `$schema` 与 `%YAML 1.2` 声明，包含非空必填字段 `scope`，以及合法的可选 `entry` / `host_tags`
   2. 正文相对链接与 `#anchor` 指向有效 (跳过代码块、inline code 说明路径及 `<...>` 占位)
   3. `rules/` 与 `lessons/` (含 `hosts/` 下目录) 的所有文档均可通过所属 `INDEX.md` (直连文件、链接主题目录或经主题子 `INDEX.md`) 到达
-  4. 全文 (含代码块) 无绝对路径 (`/Users/<user>/`、`/home/<user>/`、`/root/` 与 `/` 开头仓内链接)
+  4. 全文 (含代码块) 无 HOME 内绝对路径 (`/Users/<user>/`、`/home/<user>/`、`/root/` 开头仓内链接)
   5. `~/` 环境路径存在性：顶层在每台设备校验，缺失即报错提醒建齐环境；
      `hosts/<tag>/` 仅在匹配该 tag 的设备校验；`hosts/<hostname>/` 仅在本机校验 (含 `<...>` 或 `*` 占位的跳过)
 - **来源追溯 Trailer**：`prepare-commit-msg` hook 自动追加 `Host: <hostname>`

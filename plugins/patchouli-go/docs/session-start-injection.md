@@ -21,9 +21,9 @@
 
 因此 `SessionStart` 注入流程遵循四个设计原则：
 
-1. **冷启动自解释 (Context over Control)**：注入块以 `<patchouli-go-inject-index>` 显式包裹隔离，
-   开头先用精简语言交代来源 (`patchouli-go` Skill plugin)、解决的问题与四类目录概念，
-   把索引当作稳定的主题目录地图交给 Agent 自主判断，而不是下达僵硬的条件触发指令
+1. **冷启动单源直注 (Context over Control + SSOT)**：注入块以 `<patchouli-go-inject-index>` 显式包裹隔离，
+   直接注入剥离 frontmatter 后的精简 `SKILL.md` 正文 (并将 `references/` 相对链接与 `<skill-dir>` 展开为本机直达路径)，
+   不再在模板里维护第二份概念简介；索引列表只提供主题目录地图，由 Agent 自主判断深入阅读
 2. **先仓库、后分区的层级结构**：先展示每座仓库的 `Scope`、`Path` 与协作入口 (`<repo>/<entry>`)，
    再在其下列出 `### rules` 与 `### lessons`，每条链接统一改写为仓内相对路径以消除重复前缀
 3. **两层渐进式披露**：`lessons/INDEX.md` 默认指向主题目录 (如 `lessons/browser-runtime/`)，
@@ -51,7 +51,7 @@ flowchart LR
 | 配置加载 | `config/global-config.ts` | 全局配置路径、`homeDir` | `UserReposLoadResult` | 读全局配置；查仓库目录是否存在 |
 | 索引发现 | `indexes/resolve.ts` | 单仓 `repoRoot`、设备与分区 | `ResolveIndexesResult` | 读仓库 YAML；查 `INDEX.md` 是否存在 |
 | 解析收集 | `indexes/collect.ts` + `markdown.ts` | `repoRoots`、配置展示路径、设备 | `CollectedIndexes` | 校验仓库 YAML、调发现并读 `INDEX.md`；不碰模板 |
-| 分层渲染 | `indexes/render.ts` | 收集结果与三段式模板对象 | 纯文本 Markdown | 仅读模板文件；不碰知识经验仓库 |
+| 分层渲染 | `indexes/render.ts` | 收集结果、模板对象与 `SKILL.md` 正文 | 纯文本 Markdown | 仅读模板与 `SKILL.md`；不碰知识经验仓库 |
 | 协议封装 | `hook-protocol.ts` | `stdin` 文本、格式与正文 | `plain` 或 Hook JSON | 无文件系统访问 |
 
 解析收集层支持通过 `readFile` 回调注入内存文件内容，分层渲染层只接收纯数据对象与模板对象，
@@ -64,10 +64,16 @@ flowchart LR
 声明自身定位与入口信息
 
 
-### 全局配置文件定位
+### 全局配置文件定位与稳定 Skill 入口
 
 本机知识经验仓库列表固定保存在 `$XDG_CONFIG_HOME/patchouli-go/patchouli-go.yaml`；
 未设置 `XDG_CONFIG_HOME` 时回退到 `~/.config/patchouli-go/patchouli-go.yaml`
+
+同时，`patchouli-go` skill 与 hooks 统一由客户端插件全局安装与更新，不要求向各知识经验仓库拷贝副本。
+从已安装插件运行 `session-start-hook.ts`、`register.ts` 或 `install-hooks.ts` 时，
+会以原子方式维护同目录下的稳定软链接 `<config-dir>/skill` 指向当前活跃插件的 `skills/patchouli-go/`
+(在源码仓开发预览或只读沙盒下自动跳过，不覆写也不阻断执行)，使各仓库的 `core.hooksPath`、
+`lint.ts` 与 `indexes.ts` 命令在插件升级后自动跟随新版本
 
 命令行支持通过 `--config <path>` 覆盖配置路径，供本地预览与隔离测试使用
 
@@ -159,7 +165,8 @@ CLI 允许通过 `--hostname`、`--platform` 覆盖设备信息，另支持 `--z
 - **仓内目标改写**：分离路径部分与可选 `#anchor`，基于当前 `INDEX.md` 所在目录执行 `path.resolve`
   得到绝对路径后，换算为相对于 `repoRoot` 的 POSIX 路径 (保留目录链接末尾的 `/`)，再拼回 `#anchor`
   - 例如 `rules/INDEX.md` 中的 `[cli-tool.md](cli-tool.md)` 改写为 `[cli-tool.md](rules/cli-tool.md)`
-  - `lessons/INDEX.md` 中的 `[browser-runtime/](browser-runtime/)` 改写为 `[browser-runtime/](lessons/browser-runtime/)`
+  - `lessons/INDEX.md` 中的 `[browser-runtime/](browser-runtime/)`
+    改写为 `[browser-runtime/](lessons/browser-runtime/)`
   - `hosts/workstation-a/rules/INDEX.md` 中的 `[host-ops.md](host-ops.md)`
     改写为 `[host-ops.md](hosts/workstation-a/rules/host-ops.md)`
 - **跨出仓库根的相对链接**：若解析结果越出 `repoRoot` (相对路径以 `..` 开头)，
@@ -206,11 +213,23 @@ CLI 允许通过 `--hostname`、`--platform` 覆盖设备信息，另支持 `--z
 - 若某座仓库所有 `zone` 均为空，不生成该仓库分段且不计入 `reposLoaded`
 
 
-## 分层模板加载与聚合渲染规则
+## 分层模板加载与 `SKILL.md` 单源渲染规则
 
-展示文案、XML 隔离边界与排版结构独立存放于
+展示外框、XML 隔离边界与仓库/分区排版独立存放于
 `skills/patchouli-go/references/session-start-context.template.md`，
-由 `lib/indexes/render.ts` 加载并渲染，修改背景说明或层级格式无需改动 TypeScript 代码
+核心概念说明则直接复用精简后的 `skills/patchouli-go/SKILL.md` 正文，避免在模板与 skill 中维护两份定义
+
+
+### `SKILL.md` 正文加载与路径展开
+
+`loadSkillBodyForInjection` 从插件自带的 `skills/patchouli-go/SKILL.md` 读取规范正文，并在注入前做三步无副作用转换：
+
+1. **剥离 YAML frontmatter**：线性跳过文件首行起始的 `--- ... ---` 元数据块，仅保留 Markdown 正文
+2. **改写 `references/` 相对链接**：调用 `rewriteIndexRelativeLinks` 将正文中的相对链接
+   (如 `[setup.md](references/setup.md)`、`[maintenance.md](references/maintenance.md)`)
+   展开为本机 `~/...` 直达路径，确保 Agent 在任意业务工作目录下都能直接按需下钻阅读维护或接入文档
+3. **展开 `<skill-dir>` 占位符**：将正文中的 `<skill-dir>` 替换为当前插件安装目录的 `~/...` 展示路径，
+   使文档内脚本命令 (如 `indexes.ts`) 开箱即可执行
 
 
 ### 三段式模板格式约定
@@ -220,12 +239,13 @@ CLI 允许通过 `--hostname`、`--platform` 覆盖设备信息，另支持 `--z
 2. **三段切分标记**：模板正文必须按顺序包含 `<!-- === REPO === -->` 与 `<!-- === ZONE === -->`
    两处分段标记 (约定独占一行)，缺失或顺序颠倒时抛出错误，切分为：
    - `outer`: 顶层包裹模板，使用 `<patchouli-go-inject-index> ... </patchouli-go-inject-index>`
-     明确隔离注入上下文，开头交代 `patchouli-go` 背景、核心分区概念与消费方式
+     明确隔离注入上下文，通过 `{{skill_body}}` 直接嵌入精简 `SKILL.md` 正文，下方衔接本机仓库目录
    - `repo`: 单座仓库模板，输出 `## Repo: {{repo}}`、`- Scope: {{scope}}`、
-     `- Path: \`{{repo_path}}\`，仓库内协作消费前先读: \`{{repo}}/{{entry}}\`` 与 `{{zones}}`
+     `- Path: \`{{repo_path}}\` (写入或了解跨仓引用边界前先读: \`{{repo}}/{{entry}}\`)` 与 `{{zones}}`
    - `zone`: 单个分区模板，输出 `### {{zone}}` 与 `{{items}}`
 3. **占位变量替换**：
-   - `outer`: `{{hostname}}`、`{{config_path}}`、`{{repos}}` (各仓库段以 `\n\n` 拼接)
+   - `outer`: `{{skill_dir}}`、`{{skill_body}}`、`{{hostname}}`、`{{config_path}}`、
+     `{{repos}}` (各仓库段以 `\n\n` 拼接)
    - `repo`: `{{repo}}`、`{{scope}}`、`{{repo_path}}`、`{{entry}}`、`{{zones}}` (各分区段以 `\n\n` 拼接)
    - `zone`: `{{repo}}`、`{{zone}}`、`{{items}}` (各条目以 `\n` 拼接)
 4. **空结果处理**：若 `collected.repos.length === 0`，`renderSessionStartContext` 直接返回空字符串

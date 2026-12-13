@@ -20,7 +20,9 @@ import {
   defaultUserConfigPath,
   loadUserReposConfig,
   saveUserReposConfig,
+  syncGlobalSkillLink,
 } from './lib/config/global-config'
+import { defaultSkillDir } from './lib/indexes/render'
 
 type Action = 'init' | 'list' | 'add' | 'remove' | 'help'
 
@@ -108,6 +110,11 @@ if (import.meta.main) {
   }
 
   const homeDir = os.homedir()
+  syncGlobalSkillLink({
+    skillDir: defaultSkillDir(),
+    configPath: parsed.configPath,
+    homeDir,
+  })
 
   if (parsed.action === 'init') {
     const { configPath } = initGlobalConfigFromTemplate({

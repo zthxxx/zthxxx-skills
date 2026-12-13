@@ -21,6 +21,64 @@ export function defaultUserConfigPath(
   return path.join(baseDir, 'patchouli-go', 'patchouli-go.yaml')
 }
 
+export function defaultGlobalSkillLinkPath(
+  homeDir = os.homedir(),
+  env: Record<string, string | undefined> = process.env,
+): string {
+  return path.join(path.dirname(defaultUserConfigPath(homeDir, env)), 'skill')
+}
+
+/** 判断当前脚本是否直接位于插件源码仓库内 (本地开发或测试态)，避免覆盖已安装插件的全局 skill 软链接 */
+export function isRunningFromPluginSourceRepo(skillDir: string): boolean {
+  const repoCandidate = path.resolve(skillDir, '..', '..', '..', '..')
+  return fs.existsSync(path.join(repoCandidate, '.claude-plugin', 'marketplace.json'))
+    && fs.existsSync(path.join(repoCandidate, 'plugins', 'patchouli-go', 'plugin.json'))
+}
+
+/**
+ * 维护 <config-dir>/skill -> 当前已安装插件 skills/patchouli-go 的原子软链接，
+ * 让各知识经验仓库的 git hooks、lint 与 indexes 命令在插件升级后自动跟随新版本 (只读沙盒下静默跳过)
+ */
+export function syncGlobalSkillLink(options: {
+  skillDir: string
+  configPath?: string
+  homeDir?: string
+  force?: boolean
+}): { linkPath: string, target: string, updated: boolean } {
+  const resolvedTarget = path.resolve(options.skillDir)
+  const configPath = options.configPath ?? defaultUserConfigPath(options.homeDir)
+  const linkPath = path.join(path.dirname(configPath), 'skill')
+  if (!options.force && isRunningFromPluginSourceRepo(resolvedTarget)) {
+    return { linkPath, target: resolvedTarget, updated: false }
+  }
+  try {
+    let currentTarget: string | null = null
+    try {
+      const stat = fs.lstatSync(linkPath)
+      if (stat.isSymbolicLink()) {
+        currentTarget = path.resolve(path.dirname(linkPath), fs.readlinkSync(linkPath))
+      }
+      else {
+        return { linkPath, target: resolvedTarget, updated: false }
+      }
+    }
+    catch {
+      // 软链接尚不存在
+    }
+    if (currentTarget === resolvedTarget) {
+      return { linkPath, target: resolvedTarget, updated: false }
+    }
+    fs.mkdirSync(path.dirname(linkPath), { recursive: true })
+    const tmpLink = `${linkPath}.tmp-${process.pid}-${Date.now()}`
+    fs.symlinkSync(resolvedTarget, tmpLink, 'dir')
+    fs.renameSync(tmpLink, linkPath)
+    return { linkPath, target: resolvedTarget, updated: true }
+  }
+  catch {
+    return { linkPath, target: resolvedTarget, updated: false }
+  }
+}
+
 /** 严格读取全局用户配置 (~/.config/patchouli-go/patchouli-go.yaml)，缺失、格式无效或仓库目录不存在时返回明确错误 */
 export function loadUserReposConfigStrict(options?: {
   configPath?: string

@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=./.agents/skills/patchouli-go/references/patchouli-go.schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/zthxxx/zthxxx-skills/main/plugins/patchouli-go/skills/patchouli-go/references/patchouli-go.schema.json
 # patchouli-go: 跨项目、跨设备知识经验仓库协作规范 (仓库级元信息与设备分组配置)
 # GitHub: https://github.com/zthxxx/zthxxx-skills/tree/main/plugins/patchouli-go
 #

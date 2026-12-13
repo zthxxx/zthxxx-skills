@@ -12,10 +12,10 @@
 
 import type { HookOutputFormat, IndexZone } from './lib/types'
 import path from 'node:path'
-import { defaultUserConfigPath, loadUserReposConfigStrict } from './lib/config/global-config'
+import { defaultUserConfigPath, loadUserReposConfigStrict, syncGlobalSkillLink } from './lib/config/global-config'
 import { detectHookFormatFromStdin, formatSessionStartHookOutput } from './lib/hook-protocol'
 import { collectRepoIndexSections } from './lib/indexes/collect'
-import { loadSessionStartTemplate, renderSessionStartContext } from './lib/indexes/render'
+import { defaultSkillDir, loadSessionStartTemplate, loadSkillBodyForInjection, renderSessionStartContext } from './lib/indexes/render'
 import { defaultDeviceContext, toDisplayPath } from './lib/paths'
 
 interface HookCliArgs {
@@ -127,6 +127,11 @@ if (import.meta.main) {
   }
 
   const cfgPath = parsed.configPath ?? defaultUserConfigPath(device.homeDir)
+  syncGlobalSkillLink({
+    skillDir: defaultSkillDir(),
+    configPath: cfgPath,
+    homeDir: device.homeDir,
+  })
   const loaded = loadUserReposConfigStrict({
     configPath: cfgPath,
     homeDir: device.homeDir,
@@ -157,7 +162,8 @@ if (import.meta.main) {
   }
 
   const template = loadSessionStartTemplate()
-  const renderedText = renderSessionStartContext(collected, template)
+  const skillContext = loadSkillBodyForInjection({ homeDir: device.homeDir })
+  const renderedText = renderSessionStartContext(collected, template, skillContext)
   const output = formatSessionStartHookOutput(resolvedFormat, renderedText)
   if (output) {
     process.stdout.write(`${output}\n`)

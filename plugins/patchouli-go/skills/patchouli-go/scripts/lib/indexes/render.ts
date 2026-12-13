@@ -1,18 +1,60 @@
 /**
- * 阶段 3 (分层模板加载与聚合渲染)：加载三段式 Markdown 注入模板 (outer / repo / zone)，
+ * 阶段 3 (分层模板加载与 SKILL.md 单源聚合渲染)：
+ * 加载三段式 Markdown 注入模板 (outer / repo / zone) 与精简 SKILL.md 正文，
  * 将已收集的 CollectedIndexes 聚合渲染为带 <patchouli-go-inject-index> 包裹的最终文本
  * 纯聚合渲染职责，不触碰任何知识经验仓库文件系统
  */
 
 import type { CollectedIndexes, CollectedRepoIndexes, SessionStartTemplate, ZoneIndexSection } from '../types'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
+import { rewriteIndexRelativeLinks } from '../markdown'
+import { toDisplayPath } from '../paths'
 
 const TEMPLATE_REPO_MARKER = '<!-- === REPO === -->'
 const TEMPLATE_ZONE_MARKER = '<!-- === ZONE === -->'
+const CRLF_RE = /\r\n/g
+
+export interface SessionStartSkillContext {
+  skillDirDisplay: string
+  skillBody: string
+}
+
+export function defaultSkillDir(): string {
+  return path.resolve(import.meta.dir, '..', '..', '..')
+}
 
 export function defaultSessionStartTemplatePath(): string {
-  return path.resolve(import.meta.dir, '..', '..', '..', 'references', 'session-start-context.template.md')
+  return path.join(defaultSkillDir(), 'references', 'session-start-context.template.md')
+}
+
+export function stripMarkdownFrontmatter(raw: string): string {
+  const normalized = raw.replace(CRLF_RE, '\n')
+  if (!normalized.startsWith('---\n')) {
+    return normalized.trim()
+  }
+  const closeIdx = normalized.indexOf('\n---\n', 4)
+  if (closeIdx === -1) {
+    return normalized.trim()
+  }
+  return normalized.slice(closeIdx + 5).trim()
+}
+
+/** 从 SKILL.md 单源读取规范正文，剥离 frontmatter，并将 references/ 相对链接与 <skill-dir> 展开为本机直达路径 */
+export function loadSkillBodyForInjection(options?: {
+  skillDir?: string
+  homeDir?: string
+}): SessionStartSkillContext {
+  const skillDir = path.resolve(options?.skillDir ?? defaultSkillDir())
+  const homeDir = options?.homeDir ?? os.homedir()
+  const skillMdPath = path.join(skillDir, 'SKILL.md')
+  const raw = fs.readFileSync(skillMdPath, 'utf8')
+  const bodyWithoutFrontmatter = stripMarkdownFrontmatter(raw)
+  const skillDirDisplay = toDisplayPath(skillDir, homeDir)
+  const rewrittenLinks = rewriteIndexRelativeLinks(bodyWithoutFrontmatter, skillMdPath, homeDir)
+  const skillBody = rewrittenLinks.replaceAll('<skill-dir>', skillDirDisplay)
+  return { skillDirDisplay, skillBody }
 }
 
 function stripLeadingHtmlComments(raw: string): string {
@@ -77,12 +119,15 @@ export function renderRepoSection(
 export function renderSessionStartContext(
   collected: CollectedIndexes,
   template: SessionStartTemplate = loadSessionStartTemplate(),
+  skillContext: SessionStartSkillContext = loadSkillBodyForInjection(),
 ): string {
   if (collected.repos.length === 0) {
     return ''
   }
   const renderedRepos = collected.repos.map(repo => renderRepoSection(repo, template))
   return applyTemplateVars(template.outer, {
+    skill_dir: skillContext.skillDirDisplay,
+    skill_body: skillContext.skillBody,
     hostname: collected.hostname,
     config_path: collected.configDisplayPath,
     repos: renderedRepos.join('\n\n'),

@@ -16,10 +16,13 @@ import { $ } from 'bun'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { initConfigFile } from '../skills/patchouli-go/scripts/init-config'
 import {
+  defaultGlobalSkillLinkPath,
   defaultUserConfigPath,
+  isRunningFromPluginSourceRepo,
   loadUserReposConfig,
   loadUserReposConfigStrict,
   saveUserReposConfig,
+  syncGlobalSkillLink,
 } from '../skills/patchouli-go/scripts/lib/config/global-config'
 import {
   DEFAULT_CONFIG,
@@ -33,7 +36,12 @@ import {
   formatSessionStartHookOutput,
 } from '../skills/patchouli-go/scripts/lib/hook-protocol'
 import { collectRepoIndexSections } from '../skills/patchouli-go/scripts/lib/indexes/collect'
-import { loadSessionStartTemplate, renderSessionStartContext } from '../skills/patchouli-go/scripts/lib/indexes/render'
+import {
+  loadSessionStartTemplate,
+  loadSkillBodyForInjection,
+  renderSessionStartContext,
+  stripMarkdownFrontmatter,
+} from '../skills/patchouli-go/scripts/lib/indexes/render'
 import { resolveApplicableIndexes } from '../skills/patchouli-go/scripts/lib/indexes/resolve'
 import { lintRepository, runLint } from '../skills/patchouli-go/scripts/lib/lint/engine'
 import {
@@ -607,13 +615,24 @@ describe('session-start-hook 与分层模板渲染', () => {
       '- [bar.md](hosts/linux-servers/rules/bar.md) — Bar 增量',
     ])
 
-    // 阶段 3: 三段模板加载与聚合渲染 (纯函数，不访问知识经验仓库文件系统)
+    // 阶段 3: 三段模板加载与 SKILL.md 单源聚合渲染 (纯函数，不访问知识经验仓库文件系统)
+    expect(stripMarkdownFrontmatter('---\nname: demo\n---\n\n# Title\nBody\n')).toBe('# Title\nBody')
+    const skillCtx = loadSkillBodyForInjection({ homeDir: os.homedir() })
+    expect(skillCtx.skillBody).not.toContain('name: patchouli-go')
+    expect(skillCtx.skillBody).toContain('# `patchouli-go`')
+    expect(skillCtx.skillBody).toContain('references/maintenance.md)')
+    expect(skillCtx.skillBody).toContain('references/setup.md')
+    expect(skillCtx.skillBody).not.toContain('<skill-dir>')
+
     const renderedText = renderSessionStartContext(collected)
     expect(renderedText.startsWith('<patchouli-go-inject-index>')).toBe(true)
     expect(renderedText.endsWith('</patchouli-go-inject-index>')).toBe(true)
+    expect(renderedText).toContain('# `patchouli-go`')
+    expect(renderedText).toContain('references/maintenance.md)')
+    expect(renderedText).not.toContain('name: patchouli-go')
     expect(renderedText).toContain('## Repo: repo-a')
     expect(renderedText).toContain('- Scope: 共享测试知识经验仓库 (Linux 与 Mac)')
-    expect(renderedText).toContain('- Path: `~/repo-a`，仓库内协作消费前先读: `repo-a/GUIDE.md`')
+    expect(renderedText).toContain('- Path: `~/repo-a` (写入或了解跨仓引用边界前先读: `repo-a/GUIDE.md`)')
     expect(renderedText).toContain('### rules')
     expect(renderedText).toContain('[foo.md](rules/foo.md)')
     expect(renderedText).toContain('[bar.md](hosts/linux-servers/rules/bar.md)')
@@ -747,5 +766,33 @@ describe('session-start-hook 与分层模板渲染', () => {
       .quiet()
     expect(emptyRes.exitCode).toBe(1)
     expect(emptyRes.stderr.toString()).toContain('repos 列表为空')
+  })
+
+  test('syncGlobalSkillLink 原子维护 <config-dir>/skill 软链接，升级插件版本后自动切换且不覆盖源码仓开发态', () => {
+    const fakeHome = makeTempDir('patchouli-skill-link-')
+    const cfgPath = defaultUserConfigPath(fakeHome, {})
+    const v1Dir = path.join(fakeHome, 'plugins', '0.1.0', 'skills', 'patchouli-go')
+    const v2Dir = path.join(fakeHome, 'plugins', '0.2.0', 'skills', 'patchouli-go')
+    fs.mkdirSync(v1Dir, { recursive: true })
+    fs.mkdirSync(v2Dir, { recursive: true })
+
+    // 1. 源码仓本身被识别并跳过，避免开发预览污染已安装插件入口
+    const sourceSkillDir = path.resolve(import.meta.dir, '../skills/patchouli-go')
+    expect(isRunningFromPluginSourceRepo(sourceSkillDir)).toBe(true)
+    const skipped = syncGlobalSkillLink({ skillDir: sourceSkillDir, configPath: cfgPath, homeDir: fakeHome })
+    expect(skipped.updated).toBe(false)
+    expect(fs.existsSync(defaultGlobalSkillLinkPath(fakeHome, {}))).toBe(false)
+
+    // 2. 已安装插件 v1 创建软链接，重复调用幂等，升级到 v2 自动原子切换
+    const first = syncGlobalSkillLink({ skillDir: v1Dir, configPath: cfgPath, homeDir: fakeHome })
+    expect(first.updated).toBe(true)
+    expect(fs.readlinkSync(first.linkPath)).toBe(v1Dir)
+
+    const again = syncGlobalSkillLink({ skillDir: v1Dir, configPath: cfgPath, homeDir: fakeHome })
+    expect(again.updated).toBe(false)
+
+    const upgraded = syncGlobalSkillLink({ skillDir: v2Dir, configPath: cfgPath, homeDir: fakeHome })
+    expect(upgraded.updated).toBe(true)
+    expect(fs.readlinkSync(upgraded.linkPath)).toBe(v2Dir)
   })
 })

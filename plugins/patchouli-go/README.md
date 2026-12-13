@@ -6,9 +6,10 @@ It bundles the `patchouli-go` skill together with isolated `SessionStart` hooks 
 
 ## Architecture & How Index Injection Works
 
-1. **Isolated Plugin Hooks (Zero Global Config Pollution)**
-   - `hooks/hooks.json` serves Claude Code (`startup|resume|clear|compact`) and Codex CLI (declared via `plugin.json` `extensions.com.openai.hooks`).
-   - `hooks.json` at the plugin root serves native Antigravity CLI plugins (`SessionStart` -> `injectSteps[].systemMessage.systemMessage`).
+1. **Global Plugin Lifecycle (Zero Repo Vendoring & Zero Global Config Pollution)**
+   - Installing the plugin globally installs both the `patchouli-go` skill (`skills/patchouli-go/`) and isolated `SessionStart` hooks across Claude Code (`hooks/hooks.json`), Codex CLI (`plugin.json` `extensions.com.openai.hooks` + `.codex-plugin/plugin.json`), and Antigravity CLI (root `hooks.json` + `.antigravity-plugin/plugin.json`).
+   - Do **not** vendor or copy `patchouli-go` into each knowledge-experience repository's `.agents/skills/`; skill updates follow plugin updates automatically.
+   - At runtime (or via `register.ts` / `install-hooks.ts`), the installed plugin automatically maintains a stable symlink `~/.config/patchouli-go/skill` pointing to the active plugin's `skills/patchouli-go/` directory, so repository git hooks (`core.hooksPath`), `lint.ts`, and `indexes.ts` commands never break across plugin version upgrades.
    - Neither hook hardcodes repository paths or accepts repository arguments on the command line.
 
 2. **Fixed Global Configuration (`~/.config/patchouli-go/patchouli-go.yaml`)**
@@ -17,10 +18,10 @@ It bundles the `patchouli-go` skill together with isolated `SessionStart` hooks 
    - Both global and per-repository YAML files follow YAML 1.2 (`%YAML 1.2` + `---`) with `# yaml-language-server: $schema=...`, and the global file header documents `patchouli-go` and its GitHub URL.
    - **Strict Fail-Loud Validation**: If `~/.config/patchouli-go/patchouli-go.yaml` is missing, malformed, has an empty `repos` list, lacks `$schema` / `%YAML 1.2`, or references a non-existent directory, `session-start-hook.ts` exits non-zero (`exit 1`) with an actionable error message prompting you to configure it or uninstall the plugin.
 
-3. **Runtime Flow & Customizable Injection Template**
-   - At `SessionStart` (and post-compaction on Claude Code / Codex), `scripts/session-start-hook.ts` reads `~/.config/patchouli-go/patchouli-go.yaml`, validates each repository's `patchouli-go.yaml` (`scope`, optional `entry` / `host_tags`), resolves applicable top-level, `hosts/<tag>/`, and `hosts/<hostname -s>/` indexes, rewrites links to compact repo-relative paths, and renders a `<patchouli-go-inject-index>` catalog grouped by repository using [session-start-context.template.md](skills/patchouli-go/references/session-start-context.template.md) (edit the Markdown template directly to adjust wording or layout without touching TypeScript).
+3. **Runtime Flow & Single-Source `SKILL.md` Injection**
+   - At `SessionStart` (and post-compaction on Claude Code / Codex), `scripts/session-start-hook.ts` reads `~/.config/patchouli-go/patchouli-go.yaml`, validates each repository's `patchouli-go.yaml` (`scope`, optional `entry` / `host_tags`), resolves applicable top-level, `hosts/<tag>/`, and `hosts/<hostname -s>/` indexes, rewrites links to compact repo-relative paths, and renders `<patchouli-go-inject-index>` using [session-start-context.template.md](skills/patchouli-go/references/session-start-context.template.md) — injecting the slim [SKILL.md](skills/patchouli-go/SKILL.md) body directly as the single source of truth (with `references/` links and `<skill-dir>` expanded to ready-to-use `~/` paths).
    - Full design specification for discovery, Markdown pointer parsing/filtering, template rendering, and client protocol framing (not synced into installed skills): [docs/session-start-injection.md](docs/session-start-injection.md).
-   - The main `SKILL.md` intentionally omits plugin/hook plumbing because runtime agents receive indexes automatically; setup and lifecycle maintenance live in [references/setup.md](skills/patchouli-go/references/setup.md).
+   - `SKILL.md` stays minimal for everyday consumption; write/lint/concurrency rules live in [references/maintenance.md](skills/patchouli-go/references/maintenance.md) and setup/config/plugin plumbing lives in [references/setup.md](skills/patchouli-go/references/setup.md).
 
 
 ## Installation

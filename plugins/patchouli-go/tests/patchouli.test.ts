@@ -492,6 +492,44 @@ describe('indexes.ts 本机适用索引范围解析', () => {
     expect(catOut).toContain('=== hosts/linux-servers/rules/INDEX.md [tag:linux-servers]')
     expect(catOut).toContain('- linux-item')
   })
+
+  test('在非 patchouli-go 仓库目录下不传 --repo 运行 indexes.ts 时自动回退读取全局配置中的所有仓库', async () => {
+    const fakeHome = makeTempDir('patchouli-idx-fallback-home-')
+    const nonKbRepo = makeTempDir('patchouli-non-kb-git-')
+    const kbOne = path.join(fakeHome, 'kb-one')
+    const kbTwo = path.join(fakeHome, 'kb-two')
+    const skillScriptsDir = path.resolve(import.meta.dir, '../skills/patchouli-go/scripts')
+
+    await $`git init -q`.cwd(nonKbRepo).quiet()
+    fs.mkdirSync(path.join(kbOne, 'rules'), { recursive: true })
+    fs.mkdirSync(path.join(kbTwo, 'lessons'), { recursive: true })
+    fs.writeFileSync(path.join(kbOne, 'patchouli-go.yaml'), '# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nscope: One\n')
+    fs.writeFileSync(path.join(kbTwo, 'patchouli-go.yaml'), '# yaml-language-server: $schema=./s.json\n%YAML 1.2\n---\nscope: Two\n')
+    fs.writeFileSync(path.join(kbOne, 'rules/INDEX.md'), '# KB One Rules\n- [a.md](a.md) — Rule A\n')
+    fs.writeFileSync(path.join(kbTwo, 'lessons/INDEX.md'), '# KB Two Lessons\n- [topic/](topic/) — Topic B\n')
+
+    const xdgDir = path.join(fakeHome, 'xdg')
+    const cfgPath = path.join(xdgDir, 'patchouli-go', 'patchouli-go.yaml')
+    saveUserReposConfig([kbOne, kbTwo], cfgPath, fakeHome)
+
+    const catOut = await $`bun ${path.join(skillScriptsDir, 'indexes.ts')} --cat`
+      .cwd(nonKbRepo)
+      .env({ ...process.env, HOME: fakeHome, XDG_CONFIG_HOME: xdgDir })
+      .quiet()
+      .text()
+    expect(catOut).toContain('kb-one')
+    expect(catOut).toContain('- [a.md](a.md) — Rule A')
+    expect(catOut).toContain('kb-two')
+    expect(catOut).toContain('- [topic/](topic/) — Topic B')
+
+    const jsonOut = await $`bun ${path.join(skillScriptsDir, 'indexes.ts')} --json`
+      .cwd(nonKbRepo)
+      .env({ ...process.env, HOME: fakeHome, XDG_CONFIG_HOME: xdgDir })
+      .quiet()
+      .text()
+    const parsedJson = JSON.parse(jsonOut)
+    expect(parsedJson.repos).toHaveLength(2)
+  })
 })
 
 describe('session-start-hook 与分层模板渲染', () => {

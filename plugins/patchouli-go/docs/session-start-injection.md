@@ -276,7 +276,7 @@ CLI 允许通过 `--hostname`、`--platform` 覆盖设备信息，另支持 `--z
 
 | 对比维度 | `session-start-hook.ts` (启动注入) | `indexes.ts --cat` (手动补读) |
 | :--- | :--- | :--- |
-| 仓库来源 | 全局配置中的全部 `repos` | 仅针对单座仓库 (`--repo` 或自动推导) |
+| 仓库来源 | 全局配置中的全部 `repos` | 指定 `--repo` 或身处含 `patchouli-go.yaml` 仓库时查单仓；其余目录自动回退读全局配置全部 `repos` |
 | 索引发现 | `resolveApplicableIndexes` | `resolveApplicableIndexes` (完全一致) |
 | 背景与仓库元信息 | XML 包裹 + `patchouli-go` 简介 + `Scope` / `Path` / `entry` | 仅输出 `repo`、`host` 与 `tags` 头 |
 | 开头标题与说明 | 解析收集时剥离，只留带链接列表项 | 原样全文输出，保留标题、说明与占位 |

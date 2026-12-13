@@ -198,6 +198,13 @@ export function loadConfigFromSnapshot(snapshot: RepoSnapshot): { config: Patcho
   return parsePatchouliYaml(raw)
 }
 
+export function hasPatchouliRepoConfig(
+  repoRoot: string,
+  pathExists: (absPath: string) => boolean = absPath => fs.existsSync(absPath),
+): boolean {
+  return CONFIG_FILENAMES.some(name => pathExists(path.join(repoRoot, name)))
+}
+
 export function loadConfigFromDisk(
   repoRoot: string,
   options?: {
